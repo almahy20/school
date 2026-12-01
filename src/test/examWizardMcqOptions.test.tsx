@@ -262,7 +262,7 @@ describe('Exam Wizard Multiple Choice Flexible Options', () => {
     expect(screen.queryByText('—')).not.toBeInTheDocument();
   });
 
-  it('saves per-question timer and prevent_backtracking settings from ExamSettingsStep', async () => {
+  it('saves per-question timer and prevent_backtracking settings mutually exclusively in ExamSettingsStep', async () => {
     render(
       <CreateExamWizard
         classId="class-1"
@@ -278,9 +278,12 @@ describe('Exam Wizard Multiple Choice Flexible Options', () => {
       target: { value: 'فيزياء' },
     });
 
-    // Enable per-question timer (first switch) -> defaults to 45s and auto-enables prevent_backtracking
-    const switches = screen.getAllByRole('switch');
-    fireEvent.click(switches[0]);
+    // Overall duration input is visible initially; switching to per-question mode hides it
+    expect(screen.getByText(/المدة الزمنية لحل الاختبار/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /مؤقت لكل سؤال/i }));
+
+    expect(screen.queryByText(/المدة الزمنية لحل الاختبار/i)).not.toBeInTheDocument();
 
     // Pick 30 seconds preset
     fireEvent.click(screen.getByRole('button', { name: '30 ثانية' }));
@@ -295,9 +298,15 @@ describe('Exam Wizard Multiple Choice Flexible Options', () => {
       expect.objectContaining({
         title: 'اختبار سريع',
         subject: 'فيزياء',
+        duration_minutes: 1,
         question_time_limit_seconds: 30,
         prevent_backtracking: true,
       }),
     );
+
+    // Returning to Step 1 and switching back to overall duration restores manual duration & clears per-question timer
+    fireEvent.click(screen.getByRole('button', { name: /← السابق/i }));
+    fireEvent.click(screen.getByRole('button', { name: /مدة إجمالية للاختبار/i }));
+    expect(screen.getByText(/المدة الزمنية لحل الاختبار/i)).toBeInTheDocument();
   });
 });

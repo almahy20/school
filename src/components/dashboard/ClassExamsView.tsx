@@ -37,7 +37,7 @@ interface ClassExamsViewProps {
   className: string;
 }
 
-type ViewState = 'folders' | 'grading';
+type ViewState = 'folders' | 'subjects' | 'grading';
 
 const DESCRIPTIVE_PRESETS = ['ممتاز', 'جيد جداً', 'جيد', 'مجتاز', 'غير مجتاز'];
 
@@ -348,22 +348,18 @@ export default function ClassExamsView({ classId, className }: ClassExamsViewPro
     }
   };
 
-  // ✅ FIX: Deleting a subject stays inside the card if other subjects exist!
+  // Delete subject and return to subjects grid if currently grading it
   const handleDeleteExam = async (templateId: string) => {
     try {
       await deleteExamMutation.mutateAsync(templateId);
       toast({ title: 'تم حذف المادة بنجاح' });
-      
-      const currentSubjects = monthFolders[selectedFolderName] || [];
-      const remaining = currentSubjects.filter(t => t.id !== templateId);
 
-      if (remaining.length > 0) {
-        // Stay in the card and select the next subject seamlessly
-        setSelectedTemplate(remaining[0]);
-      } else {
-        // If no subjects left in this card, return to folder list
-        setView('folders');
+      if (selectedTemplate?.id === templateId) {
         setSelectedTemplate(null);
+        setHasUnsavedChanges(false);
+        if (view === 'grading') {
+          setView('subjects');
+        }
       }
       refetchTemplates();
     } catch (err: any) {
@@ -373,7 +369,7 @@ export default function ClassExamsView({ classId, className }: ClassExamsViewPro
     }
   };
 
-  // ✅ Delete Entire Card (all subjects in this folder)
+  // Delete Entire Card (all subjects in this folder)
   const handleDeleteFolder = async (folderName: string) => {
     const subjectsInFolder = monthFolders[folderName] || [];
     try {
@@ -385,6 +381,7 @@ export default function ClassExamsView({ classId, className }: ClassExamsViewPro
       if (selectedFolderName === folderName) {
         setView('folders');
         setSelectedTemplate(null);
+        setHasUnsavedChanges(false);
       }
       refetchTemplates();
     } catch (err: any) {
@@ -396,10 +393,113 @@ export default function ClassExamsView({ classId, className }: ClassExamsViewPro
 
   const enterFolder = (folderName: string) => {
     setSelectedFolderName(folderName);
-    const folderTemplates = monthFolders[folderName] || [];
-    setSelectedTemplate(folderTemplates[0] || null);
+    setSelectedTemplate(null);
+    setHasUnsavedChanges(false);
+    setSearchQuery('');
+    setView('subjects');
+  };
+
+  const openSubject = (template: any) => {
+    setSelectedTemplate(template);
+    setHasUnsavedChanges(false);
+    setSearchQuery('');
     setView('grading');
   };
+
+  const handleBackToSubjects = () => {
+    if (hasUnsavedChanges) {
+      handleSaveGrades();
+    }
+    setSelectedTemplate(null);
+    setSearchQuery('');
+    setView('subjects');
+  };
+
+  const currentFolderTemplates = monthFolders[selectedFolderName] || [];
+
+  const sharedModals = (
+    <>
+      {showCreateDialog && (
+        <CreateMonthCardDialog
+          className={className}
+          onClose={() => setShowCreateDialog(false)}
+          onSuccess={(folderName) => {
+            setShowCreateDialog(false);
+            saveStoredCards(Array.from(new Set([...storedCards, folderName])));
+            setSelectedFolderName(folderName);
+            setSelectedTemplate(null);
+            setView('subjects');
+          }}
+        />
+      )}
+
+      {showAddSubjectDialog && (
+        <AddSubjectDialog
+          classId={classId}
+          folderName={selectedFolderName}
+          onClose={() => setShowAddSubjectDialog(false)}
+          onSuccess={(newTemplate) => {
+            setShowAddSubjectDialog(false);
+            refetchTemplates();
+            if (newTemplate && view === 'grading') {
+              setSelectedTemplate(newTemplate);
+            }
+          }}
+        />
+      )}
+
+      {showExportModal && (
+        <CardGradesExportModal
+          isOpen={showExportModal}
+          onClose={() => setShowExportModal(false)}
+          classId={classId}
+          className={className}
+          folderName={exportModalFolderName}
+          subjects={monthFolders[exportModalFolderName] || []}
+        />
+      )}
+
+      <AlertDialog open={!!deleteFolderTargetName} onOpenChange={(open) => { if (!open) setDeleteFolderTargetName(null); }}>
+        <AlertDialogContent dir="rtl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>حذف كارت التقييم بالكامل</AlertDialogTitle>
+            <AlertDialogDescription>
+              هل أنت متأكد من حذف كارت "{deleteFolderTargetName}" وجميع المواد ودرجات الطلاب المسجلة داخله؟ هذا الإجراء لا يمكن التراجع عنه.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="gap-2">
+            <AlertDialogCancel>إلغاء</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-red-600 hover:bg-red-700 text-white"
+              onClick={() => deleteFolderTargetName && handleDeleteFolder(deleteFolderTargetName)}
+            >
+              {deleteExamMutation.isPending ? 'جاري الحذف...' : 'حذف الكارت بالكامل'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={!!deleteExamTargetId} onOpenChange={(open) => { if (!open) setDeleteExamTargetId(null); }}>
+        <AlertDialogContent dir="rtl">
+          <AlertDialogHeader>
+            <AlertDialogTitle>حذف المادة من الكارت</AlertDialogTitle>
+            <AlertDialogDescription>
+              هل أنت متأكد من حذف هذه المادة؟ سيتم حذف جميع درجات الطلاب المرتبطة بها في هذا الكارت.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="gap-2">
+            <AlertDialogCancel>إلغاء</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-red-600 hover:bg-red-700 text-white"
+              onClick={() => deleteExamTargetId && handleDeleteExam(deleteExamTargetId)}
+            >
+              {deleteExamMutation.isPending ? 'جاري الحذف...' : 'حذف المادة'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  );
 
   // ─── VIEW 1: Cards/Folders Grid ──────────────────────────────────────────
   if (view === 'folders') {
@@ -452,7 +552,7 @@ export default function ClassExamsView({ classId, className }: ClassExamsViewPro
                       >
                         <FolderOpen className="w-7 h-7" />
                       </div>
-                      
+
                       <div className="flex items-center gap-1">
                         <button
                           onClick={(e) => {
@@ -526,76 +626,169 @@ export default function ClassExamsView({ classId, className }: ClassExamsViewPro
           </div>
         </QueryStateHandler>
 
-        {showCreateDialog && (
-          <CreateMonthCardDialog
-            className={className}
-            onClose={() => setShowCreateDialog(false)}
-            onSuccess={(folderName) => {
-              setShowCreateDialog(false);
-              saveStoredCards(Array.from(new Set([...storedCards, folderName])));
-              setSelectedFolderName(folderName);
-              setSelectedTemplate(null);
-              setView('grading');
-            }}
-          />
-        )}
-
-        {/* Card Grades Matrix Export Modal */}
-        {showExportModal && (
-          <CardGradesExportModal
-            isOpen={showExportModal}
-            onClose={() => setShowExportModal(false)}
-            classId={classId}
-            className={className}
-            folderName={exportModalFolderName}
-            subjects={monthFolders[exportModalFolderName] || []}
-          />
-        )}
-
-        {/* Delete Folder Alert Dialog */}
-        <AlertDialog open={!!deleteFolderTargetName} onOpenChange={(open) => { if (!open) setDeleteFolderTargetName(null); }}>
-          <AlertDialogContent dir="rtl">
-            <AlertDialogHeader>
-              <AlertDialogTitle>حذف كارت التقييم بالكامل</AlertDialogTitle>
-              <AlertDialogDescription>
-                هل أنت متأكد من حذف كارت "{deleteFolderTargetName}" وجميع المواد ودرجات الطلاب المسجلة داخله؟ هذا الإجراء لا يمكن التراجع عنه.
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter className="gap-2">
-              <AlertDialogCancel>إلغاء</AlertDialogCancel>
-              <AlertDialogAction
-                className="bg-red-600 hover:bg-red-700 text-white"
-                onClick={() => deleteFolderTargetName && handleDeleteFolder(deleteFolderTargetName)}
-              >
-                {deleteExamMutation.isPending ? 'جاري الحذف...' : 'حذف الكارت بالكامل'}
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
+        {sharedModals}
       </div>
     );
   }
 
-  // ─── VIEW 2: Subject & Grades Management ──────────────────────────────────
-  const currentFolderTemplates = monthFolders[selectedFolderName] || [];
+  // ─── VIEW 2: Subject Cards Grid inside Folder ─────────────────────────────
+  if (view === 'subjects') {
+    return (
+      <div className="space-y-5 animate-in fade-in slide-in-from-right-4 duration-400 text-right" dir="rtl">
+        {/* Top Header & Breadcrumbs */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-[28px] border border-slate-100 shadow-sm">
+          <div className="flex items-center gap-3 flex-wrap">
+            <button
+              onClick={() => setView('folders')}
+              className="flex items-center gap-2 text-xs sm:text-sm font-black text-slate-600 hover:text-slate-900 bg-slate-50 hover:bg-slate-100 px-3.5 py-2 rounded-xl transition-colors"
+            >
+              <ArrowRight className="w-4 h-4" />
+              كروت التقييم
+            </button>
+            <span className="text-slate-200">/</span>
+            <div>
+              <h2 className="text-base font-black text-slate-900 flex items-center gap-2">
+                <FolderOpen className="w-4 h-4 text-indigo-600" />
+                {selectedFolderName}
+              </h2>
+              <p className="text-[11px] text-slate-400 font-bold">
+                {className} • {currentFolderTemplates.length} مواد دراسية
+              </p>
+            </div>
+          </div>
 
+          <div className="flex items-center gap-2 flex-wrap justify-end">
+            <Button
+              type="button"
+              onClick={() => handleOpenExportModal(selectedFolderName)}
+              variant="outline"
+              className="h-10 px-4 rounded-xl border-slate-200 bg-white hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-200 text-slate-700 font-black text-xs gap-2 shadow-2xs transition-all"
+            >
+              <Printer className="w-4 h-4 text-indigo-600" />
+              <span>تصدير الكشف (PDF)</span>
+            </Button>
+
+            <Button
+              onClick={() => setShowAddSubjectDialog(true)}
+              className="h-10 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs gap-2 shadow-sm transition-all"
+            >
+              <Plus className="w-4 h-4" />
+              إضافة مادة للكارت
+            </Button>
+
+            <Button
+              onClick={() => setDeleteFolderTargetName(selectedFolderName)}
+              variant="outline"
+              className="h-10 px-3 rounded-xl border-rose-100 bg-rose-50 text-rose-600 hover:bg-rose-100 font-black text-xs gap-1.5"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">حذف الكارت</span>
+            </Button>
+          </div>
+        </div>
+
+        {/* Subjects Cards Grid */}
+        {currentFolderTemplates.length === 0 ? (
+          <div className="bg-white border border-slate-100 rounded-[28px] py-16 px-6 text-center text-slate-400 space-y-4 shadow-sm">
+            <Sparkles className="w-10 h-10 mx-auto text-indigo-200" />
+            <div className="space-y-1">
+              <p className="font-black text-slate-700 text-base">لا توجد مواد دراسية في هذا الكارت بعد</p>
+              <p className="font-bold text-xs text-slate-400">أضف أول مادة للبدء في رصد درجات الطلاب</p>
+            </div>
+            <Button
+              onClick={() => setShowAddSubjectDialog(true)}
+              className="h-10 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs gap-2 shadow-sm"
+            >
+              <Plus className="w-4 h-4" />
+              إضافة مادة للكارت
+            </Button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            {currentFolderTemplates.map(t => (
+              <div
+                key={t.id}
+                role="button"
+                tabIndex={0}
+                onClick={() => openSubject(t)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    openSubject(t);
+                  }
+                }}
+                className="group relative text-right p-5 sm:p-6 rounded-[24px] border border-slate-100 bg-white hover:border-indigo-200 hover:shadow-xl hover:shadow-indigo-50/70 transition-all duration-300 flex flex-col justify-between cursor-pointer focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-3 mb-4">
+                    <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center group-hover:bg-indigo-600 group-hover:text-white transition-all shrink-0 shadow-2xs">
+                      <BookOpen className="w-6 h-6" />
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDeleteExamTargetId(t.id);
+                        }}
+                        className="w-8 h-8 rounded-lg text-slate-300 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center transition-colors"
+                        title="حذف المادة"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                      <span className="w-8 h-8 rounded-lg text-slate-300 group-hover:text-indigo-600 flex items-center justify-center transition-colors">
+                        <ChevronLeft className="w-5 h-5" />
+                      </span>
+                    </div>
+                  </div>
+
+                  <h3 className="font-black text-slate-900 text-base mb-2 group-hover:text-indigo-600 transition-colors">
+                    {t.subject}
+                  </h3>
+
+                  <Badge
+                    variant="outline"
+                    className="text-[11px] font-bold border-indigo-100 bg-indigo-50/50 text-indigo-700"
+                  >
+                    {t.score_type === 'text'
+                      ? '📝 تقييم وصفي / مهارات'
+                      : `🔢 درجات رقمية • من ${t.max_score || 100}`}
+                  </Badge>
+                </div>
+
+                <div className="pt-4 mt-4 border-t border-slate-50 flex items-center justify-between text-xs font-black text-indigo-600">
+                  <span>فتح ورصد الدرجات</span>
+                  <ChevronLeft className="w-4 h-4 transition-transform group-hover:-translate-x-1" />
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {sharedModals}
+      </div>
+    );
+  }
+
+  // ─── VIEW 3: Dedicated Subject Grading Screen ─────────────────────────────
   return (
     <div className="space-y-5 animate-in fade-in slide-in-from-right-4 duration-400 text-right" dir="rtl">
       {/* Top Header & Breadcrumbs */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-white p-5 rounded-[28px] border border-slate-100 shadow-sm">
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5 flex-wrap">
           <button
-            onClick={() => setView('folders')}
-            className="flex items-center gap-2 text-sm font-black text-slate-500 hover:text-slate-900 bg-slate-50 hover:bg-slate-100 px-3.5 py-2 rounded-xl transition-colors"
+            onClick={handleBackToSubjects}
+            className="flex items-center gap-2 text-xs sm:text-sm font-black text-slate-600 hover:text-slate-900 bg-slate-50 hover:bg-slate-100 px-3.5 py-2 rounded-xl transition-colors"
           >
             <ArrowRight className="w-4 h-4" />
-            كروت التقييم
+            مواد {selectedFolderName}
           </button>
           <span className="text-slate-200">/</span>
           <div>
             <h2 className="text-base font-black text-slate-900 flex items-center gap-2">
-              <FolderOpen className="w-4 h-4 text-indigo-600" />
-              {selectedFolderName}
+              <BookOpen className="w-4 h-4 text-indigo-600" />
+              {selectedTemplate?.subject || selectedFolderName}
             </h2>
             <p className="text-[11px] text-slate-400 font-bold">{className}</p>
           </div>
@@ -611,68 +804,10 @@ export default function ClassExamsView({ classId, className }: ClassExamsViewPro
             <Printer className="w-4 h-4 text-indigo-600" />
             <span>تصدير الكشف (PDF)</span>
           </Button>
-
-          <Button
-            onClick={() => setShowAddSubjectDialog(true)}
-            className="h-10 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs gap-2 shadow-sm transition-all"
-          >
-            <Plus className="w-4 h-4" />
-            إضافة مادة للكارت
-          </Button>
-
-          <Button
-            onClick={() => setDeleteFolderTargetName(selectedFolderName)}
-            variant="outline"
-            className="h-10 px-3 rounded-xl border-rose-100 bg-rose-50 text-rose-600 hover:bg-rose-100 font-black text-xs gap-1.5"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">حذف الكارت</span>
-          </Button>
         </div>
       </div>
 
-      <div className="bg-white border border-slate-100 rounded-[32px] overflow-hidden shadow-sm">
-        {/* Subject Tabs */}
-        <div className="p-4 border-b border-slate-100 bg-slate-50/70 flex items-center gap-2.5 overflow-x-auto hide-scrollbar">
-          <span className="text-xs font-black text-slate-400 shrink-0 ml-1">المواد:</span>
-          {currentFolderTemplates.length === 0 ? (
-            <span className="text-xs text-slate-400 font-bold">لا توجد مواد دراسية بعد — أضف مادة للبدء</span>
-          ) : (
-            <div className="flex items-center gap-2">
-              {currentFolderTemplates.map(t => {
-                const isSelected = selectedTemplate?.id === t.id;
-                return (
-                  <button
-                    key={t.id}
-                    onClick={() => {
-                      if (hasUnsavedChanges) {
-                        handleSaveGrades();
-                      }
-                      setSelectedTemplate(t);
-                    }}
-                    className={cn(
-                      'px-4 py-2.5 rounded-xl text-xs font-black transition-all whitespace-nowrap shrink-0 flex items-center gap-2',
-                      isSelected
-                        ? 'bg-slate-900 text-white shadow-md'
-                        : 'bg-white text-slate-600 border border-slate-100 hover:border-slate-300 hover:text-slate-900'
-                    )}
-                  >
-                    <span>{t.subject}</span>
-                    {t.score_type !== 'text' && (
-                      <span className={cn(
-                        'text-[10px] px-1.5 py-0.5 rounded-md font-bold',
-                        isSelected ? 'bg-white/20 text-white' : 'bg-slate-100 text-slate-500'
-                      )}>
-                        من {t.max_score}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-
+      <div className="bg-white border border-slate-100 rounded-[28px] sm:rounded-[32px] overflow-hidden shadow-sm">
         {selectedTemplate ? (
           <>
             {/* Subject Control Toolbar */}
@@ -682,7 +817,7 @@ export default function ClassExamsView({ classId, className }: ClassExamsViewPro
                   <BookOpen className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-black text-slate-900 flex items-center gap-2">
+                  <h3 className="text-base font-black text-slate-900 flex items-center gap-2 flex-wrap">
                     {selectedTemplate.subject}
                     <Badge variant="outline" className="text-[11px] font-bold border-indigo-100 bg-indigo-50/50 text-indigo-700">
                       {selectedTemplate.score_type === 'text' ? '📝 تقييم وصفي / مهارات' : `🔢 درجات رقمية (من ${selectedTemplate.max_score})`}
@@ -714,13 +849,13 @@ export default function ClassExamsView({ classId, className }: ClassExamsViewPro
                   </button>
                 )}
 
-                <div className="relative">
+                <div className="relative flex-1 sm:flex-initial min-w-[140px]">
                   <Search className="w-4 h-4 text-slate-300 absolute right-3 top-1/2 -translate-y-1/2" />
                   <Input
                     value={searchQuery}
                     onChange={e => setSearchQuery(e.target.value)}
                     placeholder="بحث عن طالب..."
-                    className="pr-9 h-10 bg-slate-50 border-slate-200 text-xs font-bold rounded-xl w-32 sm:w-44 focus:bg-white"
+                    className="pr-9 h-10 bg-slate-50 border-slate-200 text-xs font-bold rounded-xl w-full sm:w-44 focus:bg-white"
                   />
                 </div>
 
@@ -748,9 +883,9 @@ export default function ClassExamsView({ classId, className }: ClassExamsViewPro
               </div>
             </div>
 
-            {/* Quick Bulk Presets Bar */}
-            <div className="px-5 py-3 bg-slate-50/90 border-b border-slate-100 flex items-center justify-between gap-3 overflow-x-auto hide-scrollbar">
-              <div className="flex items-center gap-2 shrink-0">
+            {/* Quick Bulk Presets Bar — wrapped cleanly without horizontal scroll on mobile */}
+            <div className="px-4 sm:px-5 py-3 bg-slate-50/90 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-[11px] font-black text-slate-500 flex items-center gap-1.5">
                   <Wand2 className="w-3.5 h-3.5 text-indigo-500" />
                   تعبئة سريعة للكل:
@@ -786,7 +921,7 @@ export default function ClassExamsView({ classId, className }: ClassExamsViewPro
                 )}
               </div>
 
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-2 flex-wrap">
                 {absentFromAttendanceSet.size > 0 && (
                   <button
                     type="button"
@@ -937,53 +1072,7 @@ export default function ClassExamsView({ classId, className }: ClassExamsViewPro
         )}
       </div>
 
-      {showAddSubjectDialog && (
-        <AddSubjectDialog
-          classId={classId}
-          folderName={selectedFolderName}
-          onClose={() => setShowAddSubjectDialog(false)}
-          onSuccess={(newTemplate) => {
-            setShowAddSubjectDialog(false);
-            refetchTemplates();
-            if (newTemplate) {
-              setSelectedTemplate(newTemplate);
-            }
-          }}
-        />
-      )}
-
-      {/* Card Grades Matrix Export Modal */}
-      {showExportModal && (
-        <CardGradesExportModal
-          isOpen={showExportModal}
-          onClose={() => setShowExportModal(false)}
-          classId={classId}
-          className={className}
-          folderName={exportModalFolderName}
-          subjects={monthFolders[exportModalFolderName] || []}
-        />
-      )}
-
-      {/* Delete Subject Alert Dialog */}
-      <AlertDialog open={!!deleteExamTargetId} onOpenChange={(open) => { if (!open) setDeleteExamTargetId(null); }}>
-        <AlertDialogContent dir="rtl">
-          <AlertDialogHeader>
-            <AlertDialogTitle>حذف المادة من الكارت</AlertDialogTitle>
-            <AlertDialogDescription>
-              هل أنت متأكد من حذف هذه المادة؟ سيتم حذف جميع درجات الطلاب المرتبطة بها في هذا الكارت.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter className="gap-2">
-            <AlertDialogCancel>إلغاء</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-red-600 hover:bg-red-700 text-white"
-              onClick={() => deleteExamTargetId && handleDeleteExam(deleteExamTargetId)}
-            >
-              {deleteExamMutation.isPending ? 'جاري الحذف...' : 'حذف المادة'}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {sharedModals}
     </div>
   );
 }

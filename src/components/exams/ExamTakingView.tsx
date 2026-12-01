@@ -106,7 +106,11 @@ export default function ExamTakingView({
             <div className="grid grid-cols-2 gap-3.5">
               <InfoRow label="اسم الطالب" value={studentName} />
               <InfoRow label="عدد الأسئلة" value={`${exam.questions_count || questions.length} سؤال`} />
-              <InfoRow label="مدة الحل" value={`${exam.duration_minutes} دقيقة`} />
+              {exam.question_time_limit_seconds && exam.question_time_limit_seconds > 0 ? (
+                <InfoRow label="مؤقت الإجابة" value={`${exam.question_time_limit_seconds} ثانية / سؤال`} />
+              ) : (
+                <InfoRow label="مدة الحل" value={`${exam.duration_minutes} دقيقة`} />
+              )}
               {exam.available_until ? (
                 <InfoRow 
                   label="متاح حتى" 
@@ -273,30 +277,30 @@ export default function ExamTakingView({
                 </div>
               )}
 
-              {questionTimeLeft !== null && (
+              {questionTimeLeft !== null ? (
                 <div
                   className={cn(
-                    'flex items-center gap-1.5 px-3 py-2 rounded-2xl font-black text-xs sm:text-sm transition-all border',
+                    'flex items-center gap-1.5 px-3.5 py-2 rounded-2xl font-black text-xs sm:text-sm transition-all border',
                     questionTimeLeft <= 10
-                      ? 'bg-amber-50 border-amber-300 text-amber-700 animate-pulse'
+                      ? 'bg-rose-50 border-rose-300 text-rose-700 animate-pulse'
                       : 'bg-violet-50 border-violet-200 text-violet-700',
                   )}
                   title="الوقت المتبقي لهذا السؤال"
                 >
-                  <Timer className="w-3.5 h-3.5" />
+                  <Timer className="w-4 h-4" />
                   <span className="font-mono">{questionTimeLeft}ث</span>
                 </div>
+              ) : (
+                <div className={cn(
+                  'flex items-center gap-2 px-4 py-2 rounded-2xl font-black text-sm md:text-base transition-all border',
+                  isLowTime
+                    ? 'bg-rose-50 border-rose-200 text-rose-600 animate-pulse ring-2 ring-rose-300/50'
+                    : 'bg-slate-50 border-slate-200/80 text-slate-800'
+                )}>
+                  <Clock className={cn('w-4 h-4', isLowTime ? 'text-rose-600' : 'text-slate-500')} />
+                  <span className="font-mono tracking-wider">{formatTime(timeLeft)}</span>
+                </div>
               )}
-
-              <div className={cn(
-                'flex items-center gap-2 px-4 py-2 rounded-2xl font-black text-sm md:text-base transition-all border',
-                isLowTime
-                  ? 'bg-rose-50 border-rose-200 text-rose-600 animate-pulse ring-2 ring-rose-300/50'
-                  : 'bg-slate-50 border-slate-200/80 text-slate-800'
-              )}>
-                <Clock className={cn('w-4 h-4', isLowTime ? 'text-rose-600' : 'text-slate-500')} />
-                <span className="font-mono tracking-wider">{formatTime(timeLeft)}</span>
-              </div>
 
               <button
                 onClick={() => setShowEndDialog(true)}

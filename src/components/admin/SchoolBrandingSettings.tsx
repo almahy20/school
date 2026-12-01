@@ -82,100 +82,88 @@ export default function SchoolBrandingSettings() {
   };
 
   if (loading) return (
-    <div className="flex flex-col items-center justify-center py-20 gap-4">
-      <div className="w-10 h-10 border-4 border-slate-100 border-t-indigo-600 rounded-full animate-spin" />
-      <p className="text-slate-400 font-bold text-xs uppercase tracking-widest">جاري استرجاع إعدادات الهوية...</p>
+    <div className="flex flex-col items-center justify-center py-12 gap-3 bg-white dark:bg-slate-900 rounded-2xl sm:rounded-3xl border border-slate-100 dark:border-slate-800">
+      <div className="w-8 h-8 border-4 border-slate-100 border-t-indigo-600 rounded-full animate-spin" />
+      <p className="text-slate-400 font-bold text-xs">جاري استرجاع إعدادات الهوية...</p>
     </div>
   );
 
   return (
-    <div className="space-y-10 max-w-4xl mx-auto text-right animate-in fade-in slide-in-from-bottom-2 duration-500" dir="rtl">
-      <header className="flex items-center justify-between bg-white/40 backdrop-blur-md p-8 rounded-[32px] border border-white/50 shadow-sm">
-         <div className="space-y-1">
-           <h2 className="text-2xl font-black text-slate-900 tracking-tight">الهوية البصرية للمدرسة</h2>
-           <p className="text-xs font-medium text-slate-400">إدارة الرموز والشعارات التي تمثل مدرستك في النظام.</p>
-         </div>
-         <Button 
-           onClick={saveSettings} 
-           disabled={updateSchoolMutation.isPending}
-           className="bg-slate-900 hover:bg-indigo-600 text-white font-black px-10 rounded-2xl h-14 shadow-xl shadow-slate-200 transition-all gap-3"
-         >
-            {updateSchoolMutation.isPending ? <Loader2 className="w-5 h-5 animate-spin" /> : <Save className="w-5 h-5" />}
-            حفظ الهوية الجديدة
-         </Button>
-      </header>
+    <div className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-2xl sm:rounded-3xl shadow-sm overflow-hidden text-right" dir="rtl">
+      <div className="p-5 sm:p-6 border-b border-slate-100 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <div className="w-11 h-11 rounded-2xl bg-indigo-50 dark:bg-indigo-950/30 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+            <Palette className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">الهوية البصرية للمدرسة</h2>
+            <p className="text-xs font-medium text-slate-400 mt-0.5">إدارة الاسم الرسمي وشعار المدرسة الظاهر في التقارير وكشوف الدرجات</p>
+          </div>
+        </div>
 
-      <div className="bg-white p-10 border border-slate-100 rounded-[40px] shadow-sm space-y-6">
-         <div className="space-y-2">
-            <h3 className="font-black text-xl text-slate-900">الاسم الرسمي للمدرسة</h3>
-            <p className="text-[10px] font-black text-slate-400 uppercase tracking-widest">سيظهر هذا الاسم في جميع التقارير، الواجهات، وتطبيقات الطلاب.</p>
-         </div>
-         <input 
+        <Button
+          onClick={saveSettings}
+          disabled={updateSchoolMutation.isPending}
+          className="w-full sm:w-auto bg-slate-900 hover:bg-indigo-600 text-white font-black px-5 rounded-xl h-10 shadow-sm transition-all gap-2 text-xs shrink-0"
+        >
+          {updateSchoolMutation.isPending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+          حفظ الهوية الجديدة
+        </Button>
+      </div>
+
+      <div className="p-5 sm:p-6 grid grid-cols-1 md:grid-cols-12 gap-5 items-start">
+        <div className="md:col-span-7 space-y-2.5">
+          <label className="block text-xs font-black text-slate-700 dark:text-slate-200">
+            الاسم الرسمي للمدرسة
+          </label>
+          <input
             type="text"
             value={branding.name}
             onChange={(e) => setBranding(prev => ({ ...prev, name: e.target.value }))}
             placeholder="مثال: مدارس الأوائل الأهلية"
-            className="w-full h-16 px-6 rounded-2xl bg-slate-50 border-none font-black text-xl text-slate-900 shadow-inner focus:ring-4 focus:ring-indigo-600/10 transition-all placeholder:text-slate-300 placeholder:font-medium"
-         />
-      </div>
+            className="w-full h-11 px-4 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-bold text-sm sm:text-base text-slate-900 dark:text-white focus:bg-white focus:border-indigo-400 outline-none transition-all placeholder:text-slate-400"
+          />
+          <p className="text-[11px] font-medium text-slate-400 leading-relaxed">
+            سيظهر هذا الاسم مع الشعار في ترويسة التقارير المدرسية، كشوف الدرجات المصدرة، وواجهات الدخول.
+          </p>
+        </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-         <div className="p-10 bg-white border border-slate-100 rounded-[40px] shadow-sm space-y-8 group">
-            <div className="flex items-center gap-4">
-               <div className="w-12 h-12 rounded-2xl bg-indigo-50 flex items-center justify-center text-indigo-600">
-                  <ImageIcon className="w-6 h-6" />
-               </div>
-               <h3 className="font-black text-xl text-slate-900">شعار المدرسة (Logo)</h3>
-            </div>
-            
-            <div className="flex flex-col items-center justify-center p-12 border-2 border-dashed border-slate-100 rounded-[32px] bg-slate-50/50 relative overflow-hidden transition-all hover:bg-white hover:border-indigo-200">
-               {branding.logo_url ? (
-                  <img 
-                    src={branding.logo_url} 
-                    alt="Logo" 
-                    className="max-h-40 object-contain drop-shadow-2xl transition-transform group-hover:scale-105 duration-700"
-                    onError={(e) => {
-                      (e.target as HTMLImageElement).style.display = 'none';
-                      setBranding(prev => ({ ...prev, logo_url: '' }));
-                    }}
-                  />
-               ) : (
-                  <div className="flex flex-col items-center gap-4 py-10 opacity-30">
-                     <ImageIcon className="w-16 h-16 text-slate-400" />
-                     <p className="text-xs font-black uppercase tracking-widest">لم يتم رفع شعار بعد</p>
-                  </div>
-               )}
-               
-               <div className="absolute inset-0 flex items-center justify-center opacity-0 hover:opacity-100 bg-slate-900/40 backdrop-blur-[2px] transition-all duration-500 rounded-[30px]">
-                  <label className="cursor-pointer flex items-center gap-3 bg-white text-slate-900 px-8 py-4 rounded-2xl font-black shadow-2xl hover:scale-110 active:scale-95 transition-all">
-                     {uploading === 'logo' ? <Loader2 className="w-5 h-5 animate-spin" /> : <Upload className="w-5 h-5 text-indigo-600" />}
-                     تغيير الشعار
-                     <input type="file" className="hidden" accept="image/*" onChange={(e) => handleFileUpload(e, 'logo')} disabled={uploading === 'logo'} />
-                  </label>
-               </div>
-            </div>
-         </div>
+        <div className="md:col-span-5 space-y-2.5">
+          <label className="block text-xs font-black text-slate-700 dark:text-slate-200">
+            شعار المدرسة (Logo)
+          </label>
+          <div className="p-4 border-2 border-dashed border-slate-200 dark:border-slate-700 rounded-2xl bg-slate-50/70 dark:bg-slate-800/40 flex flex-col items-center gap-3">
+            {branding.logo_url ? (
+              <img
+                src={branding.logo_url}
+                alt="Logo"
+                className="h-20 max-w-full object-contain rounded-lg"
+                onError={(e) => {
+                  (e.target as HTMLImageElement).style.display = 'none';
+                  setBranding(prev => ({ ...prev, logo_url: '' }));
+                }}
+              />
+            ) : (
+              <div className="flex flex-col items-center gap-1.5 py-2 text-slate-400">
+                <ImageIcon className="w-8 h-8 opacity-50" />
+                <p className="text-[11px] font-bold">لم يتم رفع شعار بعد</p>
+              </div>
+            )}
 
-         <div className="md:col-span-1 p-10 bg-indigo-600 rounded-[40px] shadow-2xl shadow-indigo-100 flex flex-col justify-between text-white relative overflow-hidden">
-            <div className="absolute top-0 right-0 w-32 h-32 bg-white/10 rounded-full blur-3xl -translate-y-1/2 translate-x-1/2" />
-            
-            <div className="space-y-6 relative z-10">
-               <div className="w-14 h-14 rounded-2xl bg-white/20 flex items-center justify-center">
-                  <Palette className="w-7 h-7" />
-               </div>
-               <h3 className="font-black text-2xl tracking-tight">تكامل الهوية المؤسسية</h3>
-               <p className="text-sm font-medium text-indigo-100 leading-relaxed">
-                  يتم استخدام هذا الشعار في التقارير المدرسية، شهادات الطلاب، واجهات تسجيل الدخول، وتطبيقات الهواتف المخصصة لمدرستك.
-               </p>
-            </div>
-            
-            <div className="pt-10 flex items-center gap-3 opacity-60 relative z-10">
-               <div className="w-2 h-2 rounded-full bg-white animate-pulse" />
-               <span className="text-[10px] font-black uppercase tracking-widest">سيتم دعم تخصيص الألوان قريباً</span>
-            </div>
-         </div>
+            <label className="cursor-pointer inline-flex items-center justify-center gap-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-indigo-300 hover:text-indigo-600 text-slate-700 dark:text-slate-200 px-4 py-2 rounded-xl text-xs font-black shadow-2xs transition-all w-full sm:w-auto">
+              {uploading === 'logo' ? <Loader2 className="w-4 h-4 animate-spin" /> : <Upload className="w-4 h-4 text-indigo-600" />}
+              تغيير الشعار
+              <input
+                type="file"
+                className="hidden"
+                accept="image/*"
+                onChange={(e) => handleFileUpload(e, 'logo')}
+                disabled={uploading === 'logo'}
+              />
+            </label>
+          </div>
+        </div>
       </div>
     </div>
   );
 }
-// Force HMR reload

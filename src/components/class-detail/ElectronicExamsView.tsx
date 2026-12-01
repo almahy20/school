@@ -174,7 +174,11 @@ function ExamCard({
       <div className="grid grid-cols-3 gap-2">
         <StatChip icon={<FileText className="w-3.5 h-3.5" />} label="سؤال" value={exam.questions_count ?? 0} />
         <StatChip icon={<Users className="w-3.5 h-3.5" />} label="محاولة" value={exam.attempts_count ?? 0} />
-        <StatChip icon={<Clock className="w-3.5 h-3.5" />} label="دقيقة" value={exam.duration_minutes} />
+        {exam.question_time_limit_seconds && exam.question_time_limit_seconds > 0 ? (
+          <StatChip icon={<Clock className="w-3.5 h-3.5" />} label="ث/سؤال" value={exam.question_time_limit_seconds} />
+        ) : (
+          <StatChip icon={<Clock className="w-3.5 h-3.5" />} label="دقيقة" value={exam.duration_minutes} />
+        )}
       </div>
 
       {/* Average */}

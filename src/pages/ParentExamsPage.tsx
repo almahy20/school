@@ -123,7 +123,14 @@ function ExamCard({
         {exam.class_name && (
           <MetaChip icon={<BookOpen className="w-3 h-3" />} label={exam.class_name} />
         )}
-        <MetaChip icon={<Clock className="w-3 h-3" />} label={`${exam.duration_minutes} دقيقة`} />
+        <MetaChip
+          icon={<Clock className="w-3 h-3" />}
+          label={
+            exam.question_time_limit_seconds && exam.question_time_limit_seconds > 0
+              ? `${exam.question_time_limit_seconds} ثانية / سؤال`
+              : `${exam.duration_minutes} دقيقة`
+          }
+        />
         {exam.student_name && (
           <MetaChip
             icon={

@@ -116,8 +116,12 @@ export default function CreateExamWizard({ classId, className, onBack, editExam 
   const handleSaveInfo = form.handleSubmit(async (data) => {
     try {
       const qLimit = data.question_time_limit_seconds ?? null;
+      const computedDuration = qLimit && qLimit > 0
+        ? Math.max(1, Math.ceil(((questions.length || 1) * qLimit) / 60))
+        : data.duration_minutes;
       const payload = {
         ...data,
+        duration_minutes: computedDuration,
         available_until: data.available_until ? new Date(data.available_until).toISOString() : null,
         question_time_limit_seconds: qLimit,
         prevent_backtracking: qLimit ? true : !!data.prevent_backtracking,
@@ -182,13 +186,30 @@ export default function CreateExamWizard({ classId, className, onBack, editExam 
         })),
       });
 
+      const qLimit = form.getValues('question_time_limit_seconds') ?? null;
+      const computedDuration = qLimit && qLimit > 0 && questions.length > 0
+        ? Math.max(1, Math.ceil((questions.length * qLimit) / 60))
+        : undefined;
+
       if (andPublish) {
         setIsPublishing(true);
-        await updateExam.mutateAsync({ id: examId, class_id: classId, status: 'published' });
+        await updateExam.mutateAsync({
+          id: examId,
+          class_id: classId,
+          status: 'published',
+          ...(computedDuration !== undefined ? { duration_minutes: computedDuration } : {}),
+        });
         setIsPublishing(false);
         toast.success('تم حفظ التعديلات وإعادة تصحيح درجات الطلاب تلقائياً 🎉');
         onBack();
       } else {
+        if (computedDuration !== undefined) {
+          await updateExam.mutateAsync({
+            id: examId,
+            class_id: classId,
+            duration_minutes: computedDuration,
+          });
+        }
         toast.success('تم حفظ الأسئلة وإعادة تصحيح نتائج الاختبار 🎯');
         setStep('preview');
       }

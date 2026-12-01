@@ -1,6 +1,6 @@
 import React from 'react';
 import type { UseFormReturn } from 'react-hook-form';
-import { Loader2, ShieldCheck, Timer, Lock } from 'lucide-react';
+import { Loader2, ShieldCheck, Timer, Lock, Clock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
@@ -87,78 +87,84 @@ export default function ExamSettingsStep({ form, onSubmit, isSubmitting }: ExamS
             </div>
           </FormField>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-          <FormField
-            label="المدة الزمنية لحل الاختبار (بالدقائق) *"
-            error={form.formState.errors.duration_minutes?.message}
-          >
-            <Input
-              {...form.register('duration_minutes')}
-              type="number"
-              min={1}
-              max={180}
-              placeholder="30"
-              className="h-11 rounded-2xl text-right"
-            />
-          </FormField>
-          <FormField
-            label="موعد إغلاق وانتهاء الاختبار (اختياري / Deadline)"
-            error={form.formState.errors.available_until?.message}
-          >
-            <Input
-              {...form.register('available_until')}
-              type="datetime-local"
-              className="h-11 rounded-2xl text-right bg-slate-50"
-            />
-          </FormField>
-        </div>
-        <FormField
-          label="تعليمات الاختبار (اختياري)"
-          error={form.formState.errors.instructions?.message}
-        >
-          <textarea
-            {...form.register('instructions')}
-            placeholder="اكتب تعليمات للطلاب هنا..."
-            rows={3}
-            maxLength={1000}
-            className="w-full rounded-2xl border border-slate-200 bg-slate-50 focus:bg-white px-4 py-3 text-sm font-medium text-right resize-none outline-none focus:border-violet-400 transition-colors"
-          />
-        </FormField>
-
-        {/* Anti-Book-Cheating Settings */}
-        <div className="bg-slate-50/80 border border-slate-200/80 rounded-2xl p-4 space-y-4">
-          <div className="flex items-center gap-2 text-slate-800">
-            <ShieldCheck className="w-4 h-4 text-violet-600 shrink-0" />
-            <h4 className="text-xs font-black">إعدادات مكافحة الغش (الحد من البحث في الكتاب)</h4>
-          </div>
-
-          {/* Per-question timer */}
-          <div className="space-y-2.5 bg-white border border-slate-100 rounded-2xl p-3.5">
-            <div className="flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <Timer className="w-4 h-4 text-violet-600 shrink-0" />
-                <div>
-                  <p className="text-xs font-black text-slate-800">مؤقت زمني لكل سؤال</p>
-                  <p className="text-[11px] font-bold text-slate-400">
-                    ينتقل الاختبار للسؤال التالي تلقائياً فور انتهاء الوقت المحدد للسؤال
-                  </p>
-                </div>
-              </div>
-              <Switch
-                checked={hasPerQuestionTimer}
-                onCheckedChange={(checked) => {
-                  if (checked) {
-                    form.setValue('question_time_limit_seconds', 45, { shouldValidate: true });
-                    form.setValue('prevent_backtracking', true);
-                  } else {
-                    form.setValue('question_time_limit_seconds', null, { shouldValidate: true });
-                  }
+        {/* Mutually Exclusive Timing Mode */}
+        <div className="bg-slate-50/80 border border-slate-200/80 rounded-2xl p-4 space-y-3.5">
+          <FormField label="نظام توقيت الاختبار (اختر نظاماً واحداً) *">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  form.setValue('question_time_limit_seconds', null, { shouldValidate: true });
                 }}
-              />
-            </div>
+                className={cn(
+                  'flex items-center gap-2.5 p-3.5 rounded-2xl text-right border-2 transition-all',
+                  !hasPerQuestionTimer
+                    ? 'bg-white border-violet-600 text-violet-950 shadow-sm'
+                    : 'bg-white/70 border-slate-200 text-slate-600 hover:border-slate-300'
+                )}
+              >
+                <div className={cn(
+                  'w-9 h-9 rounded-xl flex items-center justify-center shrink-0',
+                  !hasPerQuestionTimer ? 'bg-violet-100 text-violet-700' : 'bg-slate-100 text-slate-500'
+                )}>
+                  <Clock className="w-4 h-4" />
+                </div>
+                <div>
+                  <p className="text-xs font-black">مدة إجمالية للاختبار</p>
+                  <p className="text-[11px] font-bold text-slate-400">وقت واحد مفتوح لجميع الأسئلة</p>
+                </div>
+              </button>
 
-            {hasPerQuestionTimer && (
-              <div className="pt-2 border-t border-slate-100 space-y-2">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!hasPerQuestionTimer) {
+                    form.setValue('question_time_limit_seconds', 45, { shouldValidate: true });
+                  }
+                  form.setValue('prevent_backtracking', true);
+                }}
+                className={cn(
+                  'flex items-center gap-2.5 p-3.5 rounded-2xl text-right border-2 transition-all',
+                  hasPerQuestionTimer
+                    ? 'bg-white border-violet-600 text-violet-950 shadow-sm'
+                    : 'bg-white/70 border-slate-200 text-slate-600 hover:border-slate-300'
+                )}
+              >
+                <div className={cn(
+                  'w-9 h-9 rounded-xl flex items-center justify-center shrink-0',
+                  hasPerQuestionTimer ? 'bg-violet-100 text-violet-700' : 'bg-slate-100 text-slate-500'
+                )}>
+                  <Timer className="w-4 h-4" />
+                </div>
+                <div>
+                  <p className="text-xs font-black">مؤقت لكل سؤال</p>
+                  <p className="text-[11px] font-bold text-slate-400">ينتقل تلقائياً دون العودة للسابق</p>
+                </div>
+              </button>
+            </div>
+          </FormField>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 items-start">
+            {!hasPerQuestionTimer ? (
+              <FormField
+                label="المدة الزمنية لحل الاختبار (بالدقائق) *"
+                error={form.formState.errors.duration_minutes?.message}
+              >
+                <Input
+                  {...form.register('duration_minutes')}
+                  type="number"
+                  min={1}
+                  max={180}
+                  placeholder="30"
+                  className="h-11 rounded-2xl text-right bg-white"
+                />
+              </FormField>
+            ) : (
+              <div className="bg-white border border-violet-200/80 rounded-2xl p-3.5 space-y-2.5">
+                <p className="text-xs font-black text-slate-800 flex items-center gap-1.5">
+                  <Timer className="w-4 h-4 text-violet-600" />
+                  مدة كل سؤال (بالثواني) *
+                </p>
                 <div className="flex flex-wrap items-center gap-2">
                   {[30, 45, 60, 90, 120].map((secs) => (
                     <button
@@ -183,7 +189,8 @@ export default function ExamSettingsStep({ form, onSubmit, isSubmitting }: ExamS
                       value={questionTimeLimit ?? ''}
                       onChange={(e) => {
                         const raw = e.target.value;
-                        form.setValue('question_time_limit_seconds', raw === '' ? null : Number(raw), { shouldValidate: true });
+                        if (raw === '') return;
+                        form.setValue('question_time_limit_seconds', Number(raw), { shouldValidate: true });
                       }}
                       className="w-24 h-8 rounded-xl text-xs font-black text-center"
                       aria-label="مدة السؤال بالثواني"
@@ -191,6 +198,9 @@ export default function ExamSettingsStep({ form, onSubmit, isSubmitting }: ExamS
                     <span className="text-[11px] font-bold text-slate-500">ثانية</span>
                   </div>
                 </div>
+                <p className="text-[11px] font-bold text-violet-700 bg-violet-50 rounded-xl px-3 py-1.5">
+                  يُحسب إجمالي وقت الاختبار تلقائياً من عدد الأسئلة × مدة السؤال
+                </p>
                 {form.formState.errors.question_time_limit_seconds?.message && (
                   <p className="text-xs text-rose-500 font-bold">
                     {form.formState.errors.question_time_limit_seconds.message}
@@ -198,6 +208,37 @@ export default function ExamSettingsStep({ form, onSubmit, isSubmitting }: ExamS
                 )}
               </div>
             )}
+
+            <FormField
+              label="موعد إغلاق وانتهاء الاختبار (اختياري / Deadline)"
+              error={form.formState.errors.available_until?.message}
+            >
+              <Input
+                {...form.register('available_until')}
+                type="datetime-local"
+                className="h-11 rounded-2xl text-right bg-white"
+              />
+            </FormField>
+          </div>
+        </div>
+        <FormField
+          label="تعليمات الاختبار (اختياري)"
+          error={form.formState.errors.instructions?.message}
+        >
+          <textarea
+            {...form.register('instructions')}
+            placeholder="اكتب تعليمات للطلاب هنا..."
+            rows={3}
+            maxLength={1000}
+            className="w-full rounded-2xl border border-slate-200 bg-slate-50 focus:bg-white px-4 py-3 text-sm font-medium text-right resize-none outline-none focus:border-violet-400 transition-colors"
+          />
+        </FormField>
+
+        {/* Anti-Book-Cheating Settings */}
+        <div className="bg-slate-50/80 border border-slate-200/80 rounded-2xl p-4 space-y-3">
+          <div className="flex items-center gap-2 text-slate-800">
+            <ShieldCheck className="w-4 h-4 text-violet-600 shrink-0" />
+            <h4 className="text-xs font-black">إعدادات مكافحة الغش</h4>
           </div>
 
           {/* Prevent backtracking */}
@@ -208,7 +249,7 @@ export default function ExamSettingsStep({ form, onSubmit, isSubmitting }: ExamS
                 <p className="text-xs font-black text-slate-800">منع الرجوع للأسئلة السابقة</p>
                 <p className="text-[11px] font-bold text-slate-400">
                   {hasPerQuestionTimer
-                    ? 'مفعّل تلقائياً مع مؤقت السؤال لمنع العودة للأسئلة المنتهية'
+                    ? 'مفعّل تلقائياً مع نظام مؤقت كل سؤال لمنع العودة للأسئلة المنتهية'
                     : 'يعرض سؤالاً واحداً في المرة ولا يسمح بالرجوع بعد الانتقال'}
                 </p>
               </div>

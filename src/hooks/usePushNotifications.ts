@@ -1,4 +1,6 @@
 import { createContext, createElement, useCallback, useContext, useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
+import { Capacitor } from '@capacitor/core';
+import { PushNotifications as NativePush } from '@capacitor/push-notifications';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/components/ui/use-toast';
@@ -7,6 +9,7 @@ import { logger } from '@/utils/logger';
 import { isNetworkError as isNetworkLikeError } from '@/utils/networkErrors';
 
 const PUSH_SYNC_STORAGE_KEY = 'push_synced_endpoint_v1';
+const FCM_TOKEN_STORAGE_KEY = 'push_fcm_token_v1';
 const PUSH_SYNC_TTL_MS = 60 * 60 * 1000;
 
 type SyncedPushEndpoint = {
@@ -151,11 +154,12 @@ export function PushNotificationProvider({ children }: { children: ReactNode }) 
       const { error } = await supabase
         .from('push_subscriptions')
         .upsert(
-          { 
-            user_id: userId, 
+          {
+            user_id: userId,
             school_id: user?.schoolId || null,
-            subscription: subJson, 
-            endpoint: subscription.endpoint 
+            platform: 'web',
+            subscription: subJson,
+            endpoint: subscription.endpoint,
           },
           { onConflict: 'endpoint' }
         );
@@ -202,8 +206,76 @@ export function PushNotificationProvider({ children }: { children: ReactNode }) 
     }
   }, [user?.schoolId]);
 
+  const saveFcmTokenToDb = useCallback(async (userId: string, token: string): Promise<boolean> => {
+    const fcmEndpoint = `fcm:${token}`;
+    if (shouldSkipDbCalls()) return false;
+    if (wasRecentlySynced(userId, fcmEndpoint)) return true;
+
+    try {
+      const { error } = await supabase
+        .from('push_subscriptions')
+        .upsert(
+          {
+            user_id: userId,
+            school_id: user?.schoolId || null,
+            platform: 'android_fcm',
+            subscription: { platform: 'android_fcm', token },
+            endpoint: fcmEndpoint,
+          },
+          { onConflict: 'endpoint' }
+        );
+
+      if (error) {
+        recordDbFail();
+        logger.warn('[Push/FCM] Failed saving FCM token:', error);
+        return false;
+      }
+
+      recordDbSuccess();
+      markSubscriptionSynced(userId, fcmEndpoint);
+      try {
+        localStorage.setItem(FCM_TOKEN_STORAGE_KEY, token);
+      } catch { /* ignore */ }
+      return true;
+    } catch (err) {
+      if (isNetworkLikeError(err)) recordDbFail();
+      logger.error('[Push/FCM] saveFcmTokenToDb error:', err);
+      return false;
+    }
+  }, [user?.schoolId]);
+
+  const isNativeAndroid = Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+
   const checkSubscription = useCallback(async () => {
-    if (!('serviceWorker' in navigator) || !('PushManager' in window) || !user?.id) return;
+    if (!user?.id) return;
+
+    if (isNativeAndroid) {
+      try {
+        const status = await NativePush.checkPermissions();
+        const mapped: NotificationPermission =
+          status.receive === 'granted' ? 'granted' : status.receive === 'denied' ? 'denied' : 'default';
+        setPermission(mapped);
+        if (mapped === 'granted') {
+          let storedToken: string | null = null;
+          try { storedToken = localStorage.getItem(FCM_TOKEN_STORAGE_KEY); } catch { /* ignore */ }
+          if (storedToken) {
+            await saveFcmTokenToDb(user.id, storedToken).catch(() => {});
+            setIsSubscribed(true);
+          } else {
+            await NativePush.register().catch((regErr) => {
+              logger.warn('[Push/FCM] Native register skipped (check google-services.json):', regErr);
+            });
+          }
+        } else {
+          setIsSubscribed(false);
+        }
+      } catch (err) {
+        logger.warn('[Push/FCM] Native checkPermissions failed:', err);
+      }
+      return;
+    }
+
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
 
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       logger.debug('[Push] checkSubscription skipped — offline.');
@@ -301,9 +373,54 @@ export function PushNotificationProvider({ children }: { children: ReactNode }) 
     } catch (error) {
       logger.error('[Push] Error in checkSubscription:', error);
     }
-  }, [user?.id, VAPID_PUBLIC_KEY, urlBase64ToUint8Array, saveSubscriptionToDb]);
+  }, [user?.id, isNativeAndroid, saveFcmTokenToDb, VAPID_PUBLIC_KEY, urlBase64ToUint8Array, saveSubscriptionToDb]);
 
   useEffect(() => {
+    if (isNativeAndroid) {
+      checkSubscription();
+      const listeners: Array<{ remove: () => Promise<void> }> = [];
+      let cancelled = false;
+
+      const attachNativeListeners = async () => {
+        try {
+          const regHandle = await NativePush.addListener('registration', async ({ value }) => {
+            if (cancelled || !user?.id || !value) return;
+            const saved = await saveFcmTokenToDb(user.id, value);
+            if (saved) setIsSubscribed(true);
+          });
+          listeners.push(regHandle);
+
+          const errHandle = await NativePush.addListener('registrationError', (err) => {
+            logger.warn('[Push/FCM] Registration error:', err);
+          });
+          listeners.push(errHandle);
+
+          const recvHandle = await NativePush.addListener('pushNotificationReceived', (notification) => {
+            logger.log('[Push/FCM] Foreground notification received:', notification.title);
+          });
+          listeners.push(recvHandle);
+
+          const tapHandle = await NativePush.addListener('pushNotificationActionPerformed', (action) => {
+            const targetUrl = action?.notification?.data?.url;
+            if (typeof targetUrl === 'string' && targetUrl.startsWith('/')) {
+              window.dispatchEvent(new CustomEvent('app:notification-navigate', { detail: { url: targetUrl } }));
+            }
+          });
+          listeners.push(tapHandle);
+        } catch (err) {
+          logger.warn('[Push/FCM] Native listener setup failed:', err);
+        }
+      };
+
+      void attachNativeListeners();
+      return () => {
+        cancelled = true;
+        listeners.forEach((h) => {
+          void h.remove().catch(() => {});
+        });
+      };
+    }
+
     if ('Notification' in window) {
       setPermission(Notification.permission);
       checkSubscription();
@@ -354,6 +471,9 @@ export function PushNotificationProvider({ children }: { children: ReactNode }) 
 
     // Cleanup that actually runs!
     return () => {
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.removeEventListener('message', handleSwMessage);
+      }
       if (permissionStatus) {
         permissionStatus.removeEventListener('change', handlePermissionChange);
         permissionStatus = null;
@@ -362,10 +482,40 @@ export function PushNotificationProvider({ children }: { children: ReactNode }) 
         document.removeEventListener('visibilitychange', handlePermissionChange);
       }
     };
-  }, [checkSubscription, user?.id]);
+  }, [checkSubscription, user?.id, isNativeAndroid, saveFcmTokenToDb]);
 
   const subscribeToNotifications = async (): Promise<boolean> => {
     logger.log('--- Start Notification Subscription Process ---');
+
+    if (isNativeAndroid) {
+      if (!user?.id) return false;
+      try {
+        const permStatus = await NativePush.requestPermissions();
+        const granted = permStatus.receive === 'granted';
+        setPermission(granted ? 'granted' : permStatus.receive === 'denied' ? 'denied' : 'default');
+        if (!granted) {
+          toast({
+            title: 'لم يتم السماح',
+            description: 'يرجى السماح بالإشعارات من إعدادات الهاتف لتلقي التنبيهات.',
+            variant: 'destructive',
+          });
+          return false;
+        }
+        await NativePush.register();
+        setIsSubscribed(true);
+        toast({ title: 'تم تفعيل إشعارات الأندرويد بنجاح!' });
+        onBatteryPermissionGranted();
+        return true;
+      } catch (nativeErr: any) {
+        logger.warn('[Push/FCM] Native registration failed:', nativeErr);
+        toast({
+          title: 'تعذر تفعيل إشعارات FCM',
+          description: 'تأكد من إعداد Firebase (google-services.json) للتطبيق.',
+          variant: 'destructive',
+        });
+        return false;
+      }
+    }
 
     const isIOS = /iP(hone|od|ad)/.test(navigator.userAgent);
     const isStandaloneIOS =
@@ -528,6 +678,24 @@ export function PushNotificationProvider({ children }: { children: ReactNode }) 
 
   const unsubscribeFromNotifications = async (): Promise<void> => {
     try {
+      if (isNativeAndroid) {
+        let fcmToken: string | null = null;
+        try { fcmToken = localStorage.getItem(FCM_TOKEN_STORAGE_KEY); } catch { /* ignore */ }
+        if (fcmToken && !shouldSkipDbCalls()) {
+          await supabase
+            .from('push_subscriptions')
+            .delete()
+            .eq('endpoint', `fcm:${fcmToken}`)
+            .catch(() => {});
+        }
+        try {
+          localStorage.removeItem(FCM_TOKEN_STORAGE_KEY);
+          await NativePush.unregister();
+        } catch { /* ignore */ }
+        setIsSubscribed(false);
+        return;
+      }
+
       const registration = await navigator.serviceWorker.ready;
       const subscription = await registration.pushManager.getSubscription();
       if (subscription) {

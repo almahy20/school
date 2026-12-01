@@ -132,6 +132,72 @@ export function useMarkAllAsRead() {
   });
 }
 
+export function useMarkNotificationAsRead() {
+  const queryClient = useQueryClient();
+  const { user } = useAuth();
+
+  return useMutation({
+    mutationFn: async (id: string) => {
+      if (!user?.id) return;
+      const { error } = await db
+        .from('notifications')
+        .update({ is_read: true })
+        .eq('id', id)
+        .eq('user_id', user.id);
+      if (error) throw error;
+    },
+    onMutate: async (id: string) => {
+      await queryClient.cancelQueries({ queryKey: ['notifications-unread-counts', user?.id] });
+      await queryClient.cancelQueries({ queryKey: ['notifications'] });
+
+      const previousCounts = queryClient.getQueryData(['notifications-unread-counts', user?.id]) as { unread: number } | undefined;
+      const previousNotifications = queryClient.getQueriesData({ queryKey: ['notifications'] });
+
+      let wasUnread = false;
+      for (const [, val] of previousNotifications) {
+        const list = Array.isArray(val) ? val : (val as any)?.data;
+        const found = Array.isArray(list) ? list.find((n: any) => n.id === id) : null;
+        if (found && !found.is_read) {
+          wasUnread = true;
+          break;
+        }
+      }
+
+      if (wasUnread && previousCounts) {
+        queryClient.setQueryData(['notifications-unread-counts', user?.id], {
+          unread: Math.max(0, (previousCounts.unread || 0) - 1),
+        });
+      }
+
+      queryClient.setQueriesData({ queryKey: ['notifications'] }, (old: any) => {
+        if (!old) return old;
+        if (Array.isArray(old)) {
+          return old.map((n: any) => (n.id === id ? { ...n, is_read: true } : n));
+        }
+        if (old.data && Array.isArray(old.data)) {
+          return {
+            ...old,
+            data: old.data.map((n: any) => (n.id === id ? { ...n, is_read: true } : n)),
+          };
+        }
+        return old;
+      });
+
+      return { previousCounts, previousNotifications };
+    },
+    onError: (_err, _id, context) => {
+      if (context?.previousCounts) {
+        queryClient.setQueryData(['notifications-unread-counts', user?.id], context.previousCounts);
+      }
+      if (context?.previousNotifications) {
+        context.previousNotifications.forEach(([key, data]) => {
+          queryClient.setQueryData(key, data);
+        });
+      }
+    },
+  });
+}
+
 export function useDeleteNotification() {
   const queryClient = useQueryClient();
   const { user } = useAuth();
@@ -143,13 +209,83 @@ export function useDeleteNotification() {
         .eq('id', id);
       if (error) throw error;
     },
+    onMutate: async (id: string) => {
+      await queryClient.cancelQueries({ queryKey: ['notifications'] });
+      const previousNotifications = queryClient.getQueriesData({ queryKey: ['notifications'] });
+      const previousCounts = queryClient.getQueryData(['notifications-unread-counts', user?.id]) as { unread: number } | undefined;
+
+      let removedUnread = false;
+      for (const [, val] of previousNotifications) {
+        const list = Array.isArray(val) ? val : (val as any)?.data;
+        const found = Array.isArray(list) ? list.find((n: any) => n.id === id) : null;
+        if (found && !found.is_read) {
+          removedUnread = true;
+          break;
+        }
+      }
+
+      if (removedUnread && previousCounts) {
+        queryClient.setQueryData(['notifications-unread-counts', user?.id], {
+          unread: Math.max(0, (previousCounts.unread || 0) - 1),
+        });
+      }
+
+      queryClient.setQueriesData({ queryKey: ['notifications'] }, (old: any) => {
+        if (!old) return old;
+        if (Array.isArray(old)) return old.filter((n: any) => n.id !== id);
+        if (old.data && Array.isArray(old.data)) {
+          return {
+            ...old,
+            data: old.data.filter((n: any) => n.id !== id),
+            count: Math.max(0, (old.count || 0) - 1),
+          };
+        }
+        return old;
+      });
+
+      return { previousNotifications, previousCounts };
+    },
+    onError: (_err, _id, context) => {
+      if (context?.previousCounts) {
+        queryClient.setQueryData(['notifications-unread-counts', user?.id], context.previousCounts);
+      }
+      if (context?.previousNotifications) {
+        context.previousNotifications.forEach(([key, data]) => {
+          queryClient.setQueryData(key, data);
+        });
+      }
+      toast.error('تعذر حذف التنبيه');
+    },
     onSuccess: () => {
       toast.success('تم حذف التنبيه');
-      // ? ?????: exact: false ?????? ?? queries ????????? (??? ????? ?? page/pageSize)
       queryClient.invalidateQueries({ queryKey: ['notifications', user?.id], exact: false });
-      queryClient.refetchQueries({ 
-        queryKey: ['notifications-unread-counts', user?.id] 
+      queryClient.refetchQueries({
+        queryKey: ['notifications-unread-counts', user?.id],
       });
+    },
+  });
+}
+
+export function useClearReadNotifications() {
+  const queryClient = useQueryClient();
+  const { user } = useAuth();
+
+  return useMutation({
+    mutationFn: async () => {
+      if (!user?.id) return;
+      const { error } = await db
+        .from('notifications')
+        .delete()
+        .eq('user_id', user.id)
+        .eq('is_read', true);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      toast.success('تم مسح التنبيهات المقروءة');
+      queryClient.invalidateQueries({ queryKey: ['notifications', user?.id], exact: false });
+    },
+    onError: () => {
+      toast.error('تعذر مسح التنبيهات المقروءة');
     },
   });
 }

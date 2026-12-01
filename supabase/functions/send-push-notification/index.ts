@@ -14,6 +14,122 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
+// ─── Native Android FCM HTTP v1 Helpers ─────────────────────────────────────
+function base64UrlEncode(data: Uint8Array | string): string {
+  const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function pemToArrayBuffer(pem: string): ArrayBuffer {
+  const cleaned = pem
+    .replace(/-----BEGIN PRIVATE KEY-----/g, "")
+    .replace(/-----END PRIVATE KEY-----/g, "")
+    .replace(/\s+/g, "");
+  const binary = atob(cleaned);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes.buffer;
+}
+
+async function getFcmAccessToken(serviceAccount: {
+  client_email: string;
+  private_key: string;
+  token_uri?: string;
+}): Promise<string> {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const header = base64UrlEncode(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+  const claimSet = base64UrlEncode(JSON.stringify({
+    iss: serviceAccount.client_email,
+    scope: "https://www.googleapis.com/auth/firebase.messaging",
+    aud: serviceAccount.token_uri || "https://oauth2.googleapis.com/token",
+    iat: nowSec,
+    exp: nowSec + 3600,
+  }));
+  const unsigned = `${header}.${claimSet}`;
+  const key = await crypto.subtle.importKey(
+    "pkcs8",
+    pemToArrayBuffer(serviceAccount.private_key),
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const signature = await crypto.subtle.sign(
+    "RSASSA-PKCS1-v1_5",
+    key,
+    new TextEncoder().encode(unsigned),
+  );
+  const jwt = `${unsigned}.${base64UrlEncode(new Uint8Array(signature))}`;
+
+  const tokenRes = await fetch(serviceAccount.token_uri || "https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+      assertion: jwt,
+    }),
+  });
+  if (!tokenRes.ok) {
+    const errText = await tokenRes.text();
+    throw new Error(`FCM OAuth token exchange failed (${tokenRes.status}): ${errText.slice(0, 180)}`);
+  }
+  const tokenJson = await tokenRes.json();
+  return tokenJson.access_token;
+}
+
+async function sendFcmV1Message({
+  projectId,
+  accessToken,
+  token,
+  title,
+  body,
+  data,
+}: {
+  projectId: string;
+  accessToken: string;
+  token: string;
+  title: string;
+  body: string;
+  data: Record<string, string>;
+}): Promise<{ ok: true } | { ok: false; statusCode: number; errorCode: string; message: string }> {
+  const res = await fetch(`https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify({
+      message: {
+        token,
+        notification: { title, body },
+        android: {
+          priority: "HIGH",
+          notification: {
+            sound: "default",
+            channel_id: "default",
+          },
+        },
+        data,
+      },
+    }),
+  });
+
+  if (res.ok) return { ok: true };
+  let errJson: any = null;
+  try { errJson = await res.json(); } catch { /* ignore */ }
+  const errCode =
+    errJson?.error?.details?.find?.((d: any) => d?.errorCode)?.errorCode ||
+    errJson?.error?.status ||
+    "";
+  return {
+    ok: false,
+    statusCode: res.status,
+    errorCode: String(errCode),
+    message: String(errJson?.error?.message || res.statusText),
+  };
+}
+
 /**
  * Edge Function: send-push-notification
  * ------------------------------------
@@ -62,12 +178,33 @@ serve(async (req) => {
   const vapidPublic  = rawPublic;
   const vapidPrivate = rawPrivate;
 
+  const rawFcmSa = (Deno.env.get("FIREBASE_SERVICE_ACCOUNT_JSON") ?? "").trim();
+  let fcmServiceAccount: { project_id: string; client_email: string; private_key: string; token_uri?: string } | null = null;
+  if (rawFcmSa) {
+    try {
+      const parsed = JSON.parse(rawFcmSa);
+      if (parsed?.project_id && parsed?.client_email && parsed?.private_key) {
+        fcmServiceAccount = parsed;
+      }
+    } catch (saErr) {
+      console.warn("[Push] Invalid FIREBASE_SERVICE_ACCOUNT_JSON format:", saErr);
+    }
+  }
+  let cachedFcmTokenPromise: Promise<string> | null = null;
+  const resolveFcmToken = () => {
+    if (!fcmServiceAccount) return null;
+    if (!cachedFcmTokenPromise) {
+      cachedFcmTokenPromise = getFcmAccessToken(fcmServiceAccount);
+    }
+    return cachedFcmTokenPromise;
+  };
+
   if (!supabaseUrl || !supabaseServiceKey) {
     return jsonResponse({ error: "Supabase server secrets are not configured" }, 500);
   }
 
-  if (!vapidPublic || !vapidPrivate) {
-    console.error("[Push] VAPID keys not configured in Supabase secrets");
+  if ((!vapidPublic || !vapidPrivate) && !fcmServiceAccount) {
+    console.error("[Push] Neither VAPID keys nor FIREBASE_SERVICE_ACCOUNT_JSON configured in Supabase secrets");
     return jsonResponse({ error: "Push notifications not configured on server" }, 500);
   }
 
@@ -256,6 +393,80 @@ serve(async (req) => {
           deliveryLog.push(entry);
           return entry;
         }
+      }
+
+      // ─── Native Android FCM path ──────────────────────────────────────
+      const isAndroidFcm =
+        sub.endpoint?.startsWith("fcm:") ||
+        pushSubscriptionObject?.platform === "android_fcm";
+
+      if (isAndroidFcm) {
+        const fcmToken =
+          pushSubscriptionObject?.token ||
+          (sub.endpoint?.startsWith("fcm:") ? sub.endpoint.slice(4) : "");
+
+        if (!fcmToken) {
+          endpointsToDelete.push(sub.endpoint);
+          const entry = { success: false, reason: "missing_fcm_token", permanent: true };
+          deliveryLog.push(entry);
+          return entry;
+        }
+
+        if (!fcmServiceAccount) {
+          transientFailures++;
+          const entry = { success: false, platform: "android_fcm", permanent: false, reason: "fcm_not_configured" };
+          deliveryLog.push(entry);
+          return entry;
+        }
+
+        try {
+          const accessToken = await resolveFcmToken()!;
+          const fcmRes = await sendFcmV1Message({
+            projectId: fcmServiceAccount.project_id,
+            accessToken,
+            token: fcmToken,
+            title: title ?? schoolName,
+            body: body.toString(),
+            data: {
+              url: String(targetUrl),
+              type: String(type ?? (isMessage ? "teacher_message" : "general")),
+              notification_id: notification_id ? String(notification_id) : "",
+              conversation_id: String(conversation_id ?? bodyData.room_id ?? ""),
+            },
+          });
+
+          if (fcmRes.ok) {
+            sent++;
+            subscriptionsToReset.push(sub.id);
+            const entry = { success: true, platform: "android_fcm", endpoint: sub.endpoint.substring(0, 40) + "..." };
+            deliveryLog.push(entry);
+            return entry;
+          }
+
+          if (fcmRes.errorCode === "UNREGISTERED" || fcmRes.statusCode === 404 || fcmRes.statusCode === 410) {
+            endpointsToDelete.push(sub.endpoint);
+            const entry = { success: false, platform: "android_fcm", statusCode: fcmRes.statusCode, permanent: true, reason: fcmRes.errorCode || "fcm_unregistered" };
+            deliveryLog.push(entry);
+            return entry;
+          }
+
+          transientFailures++;
+          const entry = { success: false, platform: "android_fcm", statusCode: fcmRes.statusCode, permanent: false, reason: fcmRes.message };
+          deliveryLog.push(entry);
+          return entry;
+        } catch (fcmErr: any) {
+          transientFailures++;
+          const entry = { success: false, platform: "android_fcm", permanent: false, message: fcmErr?.message ?? "fcm_error" };
+          deliveryLog.push(entry);
+          return entry;
+        }
+      }
+
+      if (!vapidPublic || !vapidPrivate) {
+        transientFailures++;
+        const entry = { success: false, platform: "web", permanent: false, reason: "vapid_not_configured" };
+        deliveryLog.push(entry);
+        return entry;
       }
 
       try {

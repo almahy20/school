@@ -109,6 +109,13 @@ export function useExamRunner({ exam, studentId }: UseExamRunnerParams) {
   const isExpired = exam.available_until ? new Date() > new Date(exam.available_until) : false;
   const isNotStarted = exam.available_from ? new Date() < new Date(exam.available_from) : false;
 
+  const totalExamSeconds = useMemo(
+    () => (perQuestionLimit !== null && questions.length > 0
+      ? questions.length * perQuestionLimit
+      : exam.duration_minutes * 60),
+    [perQuestionLimit, questions.length, exam.duration_minutes]
+  );
+
   const storageKey = `exam_progress_${exam.id}_${studentId}`;
 
   // ── نسخة محلية (localStorage) — تصمد أمام إغلاق التاب وموت الجهاز ──────────
@@ -158,6 +165,7 @@ export function useExamRunner({ exam, studentId }: UseExamRunnerParams) {
 
   // ── استرجاع الاختبار الجاري (من السيرفر أولاً ثم من النسخة المحلية) ─────────
   useEffect(() => {
+    if (startTimeRef.current !== 0) return;
     let cancelled = false;
 
     const applyRestore = (
@@ -184,7 +192,7 @@ export function useExamRunner({ exam, studentId }: UseExamRunnerParams) {
       }
       tabSwitchCountRef.current = restoredTabSwitches;
       setTabSwitchCount(restoredTabSwitches);
-      setTimeLeft(Math.max(0, exam.duration_minutes * 60 - Math.floor((Date.now() - startMs) / 1000)));
+      setTimeLeft(Math.max(0, totalExamSeconds - Math.floor((Date.now() - startMs) / 1000)));
       setScreen('taking');
     };
 
@@ -210,7 +218,7 @@ export function useExamRunner({ exam, studentId }: UseExamRunnerParams) {
             localTabSwitches = parsed.tabSwitchCount || 0;
             localQuestionStartMs = typeof parsed.questionStartTime === 'number' ? parsed.questionStartTime : 0;
             localForceReason = parsed.forceSubmitReason || null;
-            localValid = !!localForceReason || (exam.duration_minutes * 60 - Math.floor((Date.now() - localStartMs) / 1000)) > 5;
+            localValid = !!localForceReason || (totalExamSeconds - Math.floor((Date.now() - localStartMs) / 1000)) > 5;
           }
           if (!localValid) localStorage.removeItem(storageKey);
         }
@@ -265,7 +273,7 @@ export function useExamRunner({ exam, studentId }: UseExamRunnerParams) {
 
     void restore();
     return () => { cancelled = true; };
-  }, [storageKey, exam.id, studentId, exam.duration_minutes, perQuestionLimit, persistLocal]);
+  }, [storageKey, exam.id, studentId, totalExamSeconds, perQuestionLimit, persistLocal]);
 
   // Always keep answersRef in sync with latest answers and auto-save locally
   const updateAnswer = useCallback((questionId: string, value: string) => {
@@ -358,7 +366,7 @@ export function useExamRunner({ exam, studentId }: UseExamRunnerParams) {
     if (!startTimeRef.current) return;
     const now = Date.now();
     const elapsed = Math.floor((now - startTimeRef.current) / 1000);
-    const remaining = Math.max(0, exam.duration_minutes * 60 - elapsed);
+    const remaining = Math.max(0, totalExamSeconds - elapsed);
     setTimeLeft(remaining);
     if (remaining <= 0) {
       if (timerRef.current) {
@@ -395,7 +403,7 @@ export function useExamRunner({ exam, studentId }: UseExamRunnerParams) {
         setQuestionTimeLeft(qRemaining);
       }
     }
-  }, [exam.duration_minutes, perQuestionLimit, questions.length, persistLocal]);
+  }, [totalExamSeconds, perQuestionLimit, questions.length, persistLocal]);
 
   // Timer — الزمن الحقيقي الفعلي وليس عدد النُقرات
   useEffect(() => {
@@ -571,7 +579,7 @@ export function useExamRunner({ exam, studentId }: UseExamRunnerParams) {
     startTimeRef.current = now;
     questionStartedAtRef.current = now;
     draftStartedAtRef.current = new Date(now).toISOString();
-    setTimeLeft(exam.duration_minutes * 60);
+    setTimeLeft(totalExamSeconds);
     setQuestionTimeLeft(perQuestionLimit);
     answersRef.current = {};
     setAnswers({});

@@ -3,7 +3,12 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { Bell, MessageSquare, GraduationCap, AlertCircle, CreditCard } from 'lucide-react';
-import { playNotificationSound, sendLocalNotification } from '@/utils/notifications';
+import {
+  getNotificationCategory,
+  playNotificationSound,
+  resolveNotificationRoute,
+  sendLocalNotification,
+} from '@/utils/notifications';
 import React from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { logger } from '@/utils/logger';
@@ -21,12 +26,10 @@ const getTypeConfig = (type: string) => {
       return { icon: AlertCircle, color: 'text-rose-500' };
     case 'broadcast_message':
     case 'teacher_message':
-      return { icon: MessageSquare, color: 'text-emerald-500' };
     case 'conversation_admin_reply':
     case 'conversation_new_message':
-      return { icon: MessageSquare, color: 'text-indigo-500' };
     case 'class_chat_message':
-      return { icon: MessageSquare, color: 'text-emerald-500' };
+      return { icon: MessageSquare, color: type === 'conversation_admin_reply' || type === 'conversation_new_message' ? 'text-indigo-500' : 'text-emerald-500' };
     default:
       return { icon: Bell, color: 'text-slate-400' };
   }
@@ -41,9 +44,11 @@ export default function RealtimeNotificationsManager() {
   const userIdRef = useRef<string | undefined>(user?.id);
   const userRoleRef = useRef<string | undefined>(user?.role);
   const schoolIdRef = useRef<string | undefined>(user?.schoolId ?? undefined);
+  const prefsRef = useRef<Record<string, any> | null>(user?.notification_prefs ?? null);
   userIdRef.current = user?.id;
   userRoleRef.current = user?.role;
   schoolIdRef.current = user?.schoolId ?? undefined;
+  prefsRef.current = user?.notification_prefs ?? null;
 
   const queryClientRef = useRef(queryClient);
   queryClientRef.current = queryClient;
@@ -53,6 +58,19 @@ export default function RealtimeNotificationsManager() {
 
   // ✅ Local ref للـ debounce timer لمنع memory leaks عند الـ unmount
   const notifUpdateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    const handleNativeNavigate = (event: Event) => {
+      const targetUrl = (event as CustomEvent<{ url?: string }>)?.detail?.url;
+      if (targetUrl) {
+        navigateRef.current(targetUrl);
+      }
+    };
+    window.addEventListener('app:notification-navigate', handleNativeNavigate);
+    return () => {
+      window.removeEventListener('app:notification-navigate', handleNativeNavigate);
+    };
+  }, []);
 
   useEffect(() => {
     const userId = userIdRef.current;
@@ -65,39 +83,10 @@ export default function RealtimeNotificationsManager() {
       const qc = queryClientRef.current;
       const nav = navigateRef.current;
       const role = userRoleRef.current;
+      const prefs = prefsRef.current;
       const newNotification = payload.new;
 
       logger.log('🔔 RealtimeNotifications: New notification', newNotification.type);
-
-      sendLocalNotification(
-        newNotification.title || 'تنبيه جديد',
-        newNotification.message || 'لديك تحديث جديد في حسابك'
-      );
-
-      const config = getTypeConfig(newNotification.type);
-      const isMessage =
-        newNotification.type === 'broadcast_message' ||
-        newNotification.type === 'teacher_message' ||
-        newNotification.type === 'conversation_new_message' ||
-        newNotification.type === 'conversation_admin_reply' ||
-        newNotification.type === 'class_chat_message';
-
-      toast(newNotification.title, {
-        description: newNotification.message,
-        icon: React.createElement(config.icon, { className: `w-5 h-5 ${config.color}` }),
-        duration: 10000,
-        action: {
-          label: isMessage ? 'فتح الرسائل' : 'عرض التنبيهات',
-          onClick: () => {
-            const url = newNotification.metadata?.url;
-            if (url) nav(url);
-            else if (newNotification.type === 'conversation_admin_reply') nav('/conversations?chat=admin');
-            else nav(isMessage ? '/conversations' : '/notifications');
-          },
-        },
-      });
-
-      playNotificationSound();
 
       if (userId) {
         qc.setQueryData(['notifications-unread-counts', userId], (old: any) => ({
@@ -130,6 +119,49 @@ export default function RealtimeNotificationsManager() {
           qc.invalidateQueries({ queryKey: ['class-chat-messages', roomId] });
         }
       }
+
+      const category = getNotificationCategory(newNotification.type);
+      const isMuted = Boolean(prefs?.muted) || prefs?.[category] === false;
+      if (isMuted) return;
+
+      const targetUrl = resolveNotificationRoute(newNotification, role);
+
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        sendLocalNotification(
+          newNotification.title || 'تنبيه جديد',
+          newNotification.message || 'لديك تحديث جديد في حسابك',
+          { url: targetUrl, tag: `notif-${newNotification.id || Date.now()}` }
+        );
+      }
+
+      const config = getTypeConfig(newNotification.type);
+      const isMessage = category === 'messages';
+
+      toast(newNotification.title, {
+        description: newNotification.message,
+        icon: React.createElement(config.icon, { className: `w-5 h-5 ${config.color}` }),
+        duration: 8000,
+        action: {
+          label: isMessage ? 'فتح المحادثة' : 'عرض التفاصيل',
+          onClick: () => {
+            if (newNotification.id && userId) {
+              void (supabase as any)
+                .from('notifications')
+                .update({ is_read: true })
+                .eq('id', newNotification.id)
+                .eq('user_id', userId)
+                .then(() => {
+                  qc.invalidateQueries({ queryKey: ['notifications', userId], exact: false });
+                  qc.invalidateQueries({ queryKey: ['notifications-unread-counts', userId] });
+                })
+                .catch(() => {});
+            }
+            nav(targetUrl);
+          },
+        },
+      });
+
+      playNotificationSound();
     };
 
     // ── Handler: تحديث إشعار (UPDATE — sync قراءة) ────────────────────────────

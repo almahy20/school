@@ -7,7 +7,7 @@ const mockPdfSave = vi.fn();
 const mockPdfAddImage = vi.fn();
 const mockPdfAddPage = vi.fn();
 const mockJsPdfCtor = vi.fn();
-const mockHtml2Canvas = vi.fn();
+const mockToCanvas = vi.fn();
 
 vi.mock('jspdf', () => ({
   jsPDF: vi.fn(function MockJsPDF(this: any, options: unknown) {
@@ -24,8 +24,8 @@ vi.mock('jspdf', () => ({
   }),
 }));
 
-vi.mock('html2canvas', () => ({
-  default: (...args: unknown[]) => mockHtml2Canvas(...args),
+vi.mock('html-to-image', () => ({
+  toCanvas: (...args: unknown[]) => mockToCanvas(...args),
 }));
 
 const mockStudents = [
@@ -121,9 +121,9 @@ describe('CardGradesExportModal PDF-only & Attendance Status', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    mockHtml2Canvas.mockResolvedValue({
-      width: 1200,
-      height: 800,
+    mockToCanvas.mockResolvedValue({
+      width: 2280,
+      height: 1100,
       toDataURL: () => 'data:image/png;base64,fake',
     });
   });
@@ -162,15 +162,45 @@ describe('CardGradesExportModal PDF-only & Attendance Status', () => {
       unit: 'mm',
       format: 'a4',
     });
-    expect(mockHtml2Canvas).toHaveBeenCalledTimes(1);
-    const [, html2canvasOpts] = mockHtml2Canvas.mock.calls[0];
-    expect(html2canvasOpts.width).toBeGreaterThanOrEqual(1140);
-    expect(html2canvasOpts.windowWidth).toBeGreaterThanOrEqual(1140);
+    expect(mockToCanvas).toHaveBeenCalledTimes(1);
+    const [capturedEl, captureOpts] = mockToCanvas.mock.calls[0];
+    expect((capturedEl as HTMLElement)?.id).toBe('card-grades-printable-doc');
+    expect(captureOpts.width).toBeGreaterThanOrEqual(1140);
+    expect(captureOpts.pixelRatio).toBe(2);
+    expect(captureOpts.backgroundColor).toBe('#ffffff');
     expect(mockPdfAddImage).toHaveBeenCalledTimes(1);
     expect(mockPdfSave).toHaveBeenCalledWith('كشف_درجات_أكتوبر_الأول أ.pdf');
     expect(printSpy).not.toHaveBeenCalled();
 
     printSpy.mockRestore();
+  });
+
+  it('falls back to skipFonts when external font embedding fails without failing PDF export', async () => {
+    mockToCanvas
+      .mockRejectedValueOnce(new Error('SecurityError: CSS rules blocked'))
+      .mockResolvedValueOnce({
+        width: 2280,
+        height: 1100,
+        toDataURL: () => 'data:image/png;base64,fake',
+      });
+
+    renderModal();
+    await waitFor(() => {
+      expect(screen.getByText('أحمد علي')).toBeInTheDocument();
+    });
+
+    const exportBtn = screen.getByRole('button', { name: /تصدير كـ PDF/i });
+    await waitFor(() => {
+      expect(exportBtn).not.toBeDisabled();
+    });
+
+    fireEvent.click(exportBtn);
+
+    await waitFor(() => {
+      expect(mockPdfSave).toHaveBeenCalledTimes(1);
+    });
+    expect(mockToCanvas).toHaveBeenCalledTimes(2);
+    expect(mockToCanvas.mock.calls[1][1]).toMatchObject({ skipFonts: true });
   });
 
   it('displays غائب for absent students and لم يُرصد (حاضر) for ungraded present students instead of dashes', async () => {
@@ -190,5 +220,49 @@ describe('CardGradesExportModal PDF-only & Attendance Status', () => {
 
     // No raw '-' placeholder cells
     expect(screen.queryByText('-')).not.toBeInTheDocument();
+  });
+
+  it('scales preview to fit compact mobile viewports while exporting full landscape width', async () => {
+    const clientWidthDescriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientWidth');
+    Object.defineProperty(HTMLElement.prototype, 'clientWidth', {
+      configurable: true,
+      get: () => 375,
+    });
+
+    try {
+      renderModal();
+
+      await waitFor(() => {
+        expect(screen.getByText('أحمد علي')).toBeInTheDocument();
+      });
+
+      const zoomBtn = await screen.findByRole('button', { name: /تكبير/i });
+      expect(zoomBtn).toBeInTheDocument();
+
+      const docEl = document.getElementById('card-grades-printable-doc') as HTMLElement;
+      expect(docEl?.parentElement?.style.transform).toContain('scale(');
+
+      fireEvent.click(zoomBtn);
+      await waitFor(() => {
+        expect(screen.getByRole('button', { name: /ملاءمة/i })).toBeInTheDocument();
+      });
+
+      const exportBtn = screen.getByRole('button', { name: /تصدير كـ PDF/i });
+      await waitFor(() => {
+        expect(exportBtn).not.toBeDisabled();
+      });
+      fireEvent.click(exportBtn);
+
+      await waitFor(() => {
+        expect(mockPdfSave).toHaveBeenCalledTimes(1);
+      });
+      expect(mockToCanvas.mock.calls[0][1].width).toBeGreaterThanOrEqual(1140);
+    } finally {
+      if (clientWidthDescriptor) {
+        Object.defineProperty(HTMLElement.prototype, 'clientWidth', clientWidthDescriptor);
+      } else {
+        delete (HTMLElement.prototype as any).clientWidth;
+      }
+    }
   });
 });
