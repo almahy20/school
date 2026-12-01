@@ -11,6 +11,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { logger } from '@/utils/logger';
 import { useEffect, useMemo } from 'react';
 import { useDeferredSecondaryQueries } from '@/hooks/useDeferredSecondaryQueries';
+import { sendPushToUser, sendPushToUsers } from '@/utils/pushNotifications';
 
 const db = supabase as any;
 
@@ -336,16 +337,43 @@ export function useCreateConversation() {
       if (convErr) throw convErr;
 
       // 2. إضافة أول رسالة
-      const { error: msgErr } = await db
+      const { data: firstMsg, error: msgErr } = await db
         .from('conversation_messages')
         .insert({
           conversation_id: conv.id,
           sender_id:       user.id,
           sender_role:     'parent',
           content:         firstMessage.trim(),
-        });
+        })
+        .select('id')
+        .single();
 
       if (msgErr) throw msgErr;
+
+      // Fire-and-forget push notification to school admins
+      void (async () => {
+        try {
+          const { data: adminRows } = await db
+            .from('user_roles')
+            .select('user_id')
+            .eq('school_id', user.schoolId)
+            .eq('role', 'admin');
+          const adminIds = (adminRows || []).map((r: any) => r.user_id).filter(Boolean);
+          if (adminIds.length > 0) {
+            await sendPushToUsers({
+              userIds: adminIds,
+              title: `رسالة جديدة من ${user.fullName || 'ولي أمر'}`,
+              body: firstMessage.trim().slice(0, 140),
+              url: `/manage-conversations/${conv.id}`,
+              type: 'conversation_new_message',
+              conversationId: conv.id,
+              dedupKey: firstMsg?.id ? `conv-msg-${firstMsg.id}` : undefined,
+            });
+          }
+        } catch (pushErr) {
+          logger.warn('[useCreateConversation] Direct push warning:', pushErr);
+        }
+      })();
 
       return conv;
     },
@@ -391,6 +419,60 @@ export function useSendConversationMessage() {
         .single();
 
       if (error) throw error;
+
+      // Fire-and-forget push notification so recipients get background alerts immediately
+      void (async () => {
+        try {
+          const { data: convRow } = await db
+            .from('conversations')
+            .select('parent_id, school_id')
+            .eq('id', conversationId)
+            .maybeSingle();
+
+          if (!convRow) return;
+
+          const bodyPreview = content.trim().slice(0, 140);
+          const dedupKey = data?.id ? `conv-msg-${data.id}` : undefined;
+
+          if (senderRole === 'admin' || senderRole === 'teacher') {
+            if (convRow.parent_id && convRow.parent_id !== user.id) {
+              await sendPushToUser({
+                userId: convRow.parent_id,
+                title: 'رد جديد من إدارة المدرسة',
+                body: bodyPreview,
+                url: '/conversations?chat=admin',
+                type: 'conversation_admin_reply',
+                conversationId,
+                dedupKey,
+              });
+            }
+          } else {
+            const { data: adminRows } = await db
+              .from('user_roles')
+              .select('user_id')
+              .eq('school_id', convRow.school_id)
+              .eq('role', 'admin');
+            const adminIds = (adminRows || [])
+              .map((r: any) => r.user_id)
+              .filter((uid: string) => uid && uid !== user.id);
+
+            if (adminIds.length > 0) {
+              await sendPushToUsers({
+                userIds: adminIds,
+                title: `رسالة جديدة من ${user.fullName || 'ولي أمر'}`,
+                body: bodyPreview,
+                url: `/manage-conversations/${conversationId}`,
+                type: 'conversation_new_message',
+                conversationId,
+                dedupKey,
+              });
+            }
+          }
+        } catch (pushErr) {
+          logger.warn('[useSendConversationMessage] Direct push warning:', pushErr);
+        }
+      })();
+
       return data;
     },
     onSuccess: (_, variables) => {
@@ -402,6 +484,90 @@ export function useSendConversationMessage() {
     },
     onError: (err: any) => {
       toast.error('فشل إرسال الرسالة', { description: err.message });
+    },
+  });
+}
+
+/** بدء أو فتح محادثة من طرف الإدارة مع ولي أمر */
+export function useAdminStartOrOpenConversation() {
+  const { user } = useAuth();
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: async ({
+      parentId,
+      subject,
+      firstMessage,
+    }: {
+      parentId: string;
+      subject?: string;
+      firstMessage: string;
+    }) => {
+      if (!user?.id || !user?.schoolId) throw new Error('بيانات المستخدم غير مكتملة');
+      if (!parentId) throw new Error('يرجى اختيار ولي الأمر');
+
+      const { data: existing } = await db
+        .from('conversations')
+        .select('id, status')
+        .eq('school_id', user.schoolId)
+        .eq('parent_id', parentId)
+        .neq('status', 'closed')
+        .order('last_message_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      let conversationId = existing?.id as string | undefined;
+
+      if (!conversationId) {
+        const title = (subject || firstMessage.trim().slice(0, 60) || 'تواصل من إدارة المدرسة').trim();
+        const { data: conv, error: convErr } = await db
+          .from('conversations')
+          .insert({
+            school_id: user.schoolId,
+            parent_id: parentId,
+            subject: title,
+            status: 'open',
+            priority: 'normal',
+          })
+          .select('id')
+          .single();
+        if (convErr) throw convErr;
+        conversationId = conv.id;
+      }
+
+      const trimmed = firstMessage.trim();
+      const { data: msg, error: msgErr } = await db
+        .from('conversation_messages')
+        .insert({
+          conversation_id: conversationId,
+          sender_id: user.id,
+          sender_role: user.role === 'teacher' ? 'teacher' : 'admin',
+          content: trimmed,
+        })
+        .select('id')
+        .single();
+      if (msgErr) throw msgErr;
+
+      void sendPushToUser({
+        userId: parentId,
+        title: 'رسالة جديدة من إدارة المدرسة',
+        body: trimmed.slice(0, 140),
+        url: '/conversations?chat=admin',
+        type: 'conversation_admin_reply',
+        conversationId,
+        dedupKey: msg?.id ? `conv-msg-${msg.id}` : undefined,
+      }).catch((pushErr) => {
+        logger.warn('[useAdminStartOrOpenConversation] Direct push warning:', pushErr);
+      });
+
+      return { conversationId };
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['conversations'], exact: false });
+      queryClient.invalidateQueries({ queryKey: ['conversations-unread-count'] });
+    },
+    onError: (err: any) => {
+      toast.error('تعذر بدء المحادثة', { description: err.message });
     },
   });
 }

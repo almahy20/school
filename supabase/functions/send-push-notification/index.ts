@@ -14,6 +14,44 @@ function jsonResponse(body: unknown, status = 200) {
   });
 }
 
+const recentPushDedupCache = new Map<string, number>();
+const DEDUP_TTL_MS = 30_000;
+
+function isRecentlyPushed(key: string): boolean {
+  const now = Date.now();
+  // Prune expired entries occasionally
+  if (recentPushDedupCache.size > 500) {
+    for (const [k, ts] of recentPushDedupCache.entries()) {
+      if (now - ts > DEDUP_TTL_MS) recentPushDedupCache.delete(k);
+    }
+  }
+  const prev = recentPushDedupCache.get(key);
+  if (prev && now - prev < DEDUP_TTL_MS) return true;
+  recentPushDedupCache.set(key, now);
+  return false;
+}
+
+function getPrefCategory(type?: string | null): "messages" | "grades" | "attendance" | "fees" | "system" {
+  switch (type) {
+    case "attendance_alert":
+      return "attendance";
+    case "new_grade":
+    case "new_exam":
+      return "grades";
+    case "new_fee":
+    case "fee_payment":
+      return "fees";
+    case "broadcast_message":
+    case "teacher_message":
+    case "conversation_new_message":
+    case "conversation_admin_reply":
+    case "class_chat_message":
+      return "messages";
+    default:
+      return "system";
+  }
+}
+
 // ─── Native Android FCM HTTP v1 Helpers ─────────────────────────────────────
 function base64UrlEncode(data: Uint8Array | string): string {
   const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
@@ -84,6 +122,7 @@ async function sendFcmV1Message({
   token,
   title,
   body,
+  tag,
   data,
 }: {
   projectId: string;
@@ -91,6 +130,7 @@ async function sendFcmV1Message({
   token: string;
   title: string;
   body: string;
+  tag?: string | null;
   data: Record<string, string>;
 }): Promise<{ ok: true } | { ok: false; statusCode: number; errorCode: string; message: string }> {
   const res = await fetch(`https://fcm.googleapis.com/v1/projects/${projectId}/messages:send`, {
@@ -105,9 +145,11 @@ async function sendFcmV1Message({
         notification: { title, body },
         android: {
           priority: "HIGH",
+          collapse_key: tag || undefined,
           notification: {
             sound: "default",
             channel_id: "default",
+            tag: tag || undefined,
           },
         },
         data,
@@ -267,20 +309,63 @@ serve(async (req) => {
     return jsonResponse({ error: "Invalid JSON body" }, 400);
   }
 
-  const { user_id, title, body, url, type, urgent, ttl, conversation_id, notification_id, room_id } = bodyData;
+  const { user_id, title, body, url, type, urgent, ttl, conversation_id, notification_id, room_id, dedup_key } = bodyData;
 
   if (!user_id || !body) {
     return jsonResponse({ error: "user_id and body are required" }, 400);
   }
 
-  if (!callerIsPrivileged && callerUserId !== user_id) {
+  let authorizedParentMessaging = false;
+  if (!callerIsPrivileged && callerUserId !== user_id && callerUserId) {
+    if (type === "conversation_new_message" && conversation_id) {
+      const { data: convRow } = await supabase
+        .from("conversations")
+        .select("parent_id, school_id")
+        .eq("id", conversation_id)
+        .maybeSingle();
+      if (convRow && convRow.parent_id === callerUserId) {
+        const { data: targetAdmin } = await supabase
+          .from("user_roles")
+          .select("role, is_super_admin")
+          .eq("user_id", user_id)
+          .eq("school_id", convRow.school_id)
+          .maybeSingle();
+        if (targetAdmin && (targetAdmin.role === "admin" || targetAdmin.is_super_admin === true)) {
+          authorizedParentMessaging = true;
+          callerSchoolId = convRow.school_id;
+        }
+      }
+    } else if (type === "class_chat_message" && room_id) {
+      const { data: roomRow } = await supabase
+        .from("class_chat_rooms")
+        .select("class_id, school_id")
+        .eq("id", room_id)
+        .maybeSingle();
+      if (roomRow) {
+        const { data: linkRow } = await supabase
+          .from("student_parents")
+          .select("id, students!inner(class_id, school_id)")
+          .eq("parent_id", callerUserId)
+          .eq("students.class_id", roomRow.class_id)
+          .eq("students.school_id", roomRow.school_id)
+          .limit(1)
+          .maybeSingle();
+        if (linkRow) {
+          authorizedParentMessaging = true;
+          callerSchoolId = roomRow.school_id;
+        }
+      }
+    }
+  }
+
+  if (!callerIsPrivileged && callerUserId !== user_id && !authorizedParentMessaging) {
     return jsonResponse({ error: "Forbidden", message: "You can only send notifications to yourself" }, 403);
   }
 
   // ─── Load target user profile + subscriptions ────────────────────────
   const { data: profile } = await supabase
     .from("profiles")
-    .select("school_id, schools(name, logo_url)")
+    .select("school_id, notification_prefs, schools(name, logo_url)")
     .eq("id", user_id)
     .maybeSingle();
 
@@ -288,8 +373,27 @@ serve(async (req) => {
     return jsonResponse({ error: "Target user not found" }, 404);
   }
 
-  if (callerIsPrivileged && !callerIsInternal && !callerIsSuperAdmin && profile.school_id !== callerSchoolId) {
+  if ((callerIsPrivileged || authorizedParentMessaging) && !callerIsInternal && !callerIsSuperAdmin && profile.school_id !== callerSchoolId) {
     return jsonResponse({ error: "Forbidden", message: "Cross-tenant notification denied" }, 403);
+  }
+
+  const targetPrefs = (profile as any).notification_prefs as Record<string, any> | null | undefined;
+  const prefCat = getPrefCategory(type);
+  if (targetPrefs && (targetPrefs.muted === true || targetPrefs[prefCat] === false)) {
+    return jsonResponse({
+      message: "Notification skipped by user preferences",
+      sent: 0,
+      skipped_by_preferences: true,
+    }, 200);
+  }
+
+  const dedupToken = dedup_key ? String(dedup_key) : (notification_id ? `notif-${notification_id}` : null);
+  if (dedupToken && isRecentlyPushed(`${user_id}:${dedupToken}`)) {
+    return jsonResponse({
+      message: "Duplicate push skipped",
+      sent: 0,
+      deduplicated: true,
+    }, 200);
   }
 
   const { data: subscriptions, error: subError } = await supabase
@@ -326,7 +430,7 @@ serve(async (req) => {
 
   // ✅ استخرج الـ URL الصحيح حسب النوع
   const targetUrl = url
-    ?? (isMessage ? "/conversations" : "/notifications");
+    ?? (type === "new_exam" ? "/exams" : (isMessage ? "/conversations" : "/notifications"));
 
   // Fix #1 — Pick TTL / urgency: Maximize TTL (28 days) and force High Urgency to wake sleeping devices
   const effectiveUrgent = true;
@@ -360,10 +464,12 @@ serve(async (req) => {
     type: type ?? (isMessage ? "teacher_message" : "general"),
     url: targetUrl,
     notification_id: notification_id ?? null,
+    dedup_key: dedupToken,
+    tag: dedupToken ?? effectiveTopic,
     conversation_id: conversation_id ?? bodyData.room_id ?? null,
     urgent: effectiveUrgent,
     priority: effectiveUrgent ? "high" : "default",
-    data: { url: targetUrl },
+    data: { url: targetUrl, tag: dedupToken ?? effectiveTopic },
   });
 
   // ─── Send to each subscription, classify failures correctly ──────────
@@ -427,6 +533,7 @@ serve(async (req) => {
             token: fcmToken,
             title: title ?? schoolName,
             body: body.toString(),
+            tag: dedupToken ?? effectiveTopic,
             data: {
               url: String(targetUrl),
               type: String(type ?? (isMessage ? "teacher_message" : "general")),

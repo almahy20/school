@@ -1,114 +1,98 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/components/ui/use-toast';
-import { useTeachers, useDeleteTeacher, useTeacherAction, useBranding, useAllClasses, useUpdateTeacher, type Teacher } from '@/hooks/queries';
+import { useTeachers, useTeacherAction, useBranding, useAllClasses, useUpdateTeacher, type Teacher } from '@/hooks/queries';
 import DataPagination from '@/components/ui/DataPagination';
-import { 
-  Phone, User, GraduationCap, Eye, Edit2, Save, X, Search, Users,
-  Activity, Award, Star, BookOpen, ChevronRight, Filter, MoreHorizontal,
-  Mail, Settings, Briefcase, ShieldCheck, XCircle, Clock, Link as LinkIcon, Copy,
-  Trash2, Calendar, Shield, School
+import {
+  Phone, GraduationCap, Search, Briefcase, ShieldCheck, XCircle,
+  Clock, Copy, Activity, ChevronLeft, School
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
-import { Avatar, AvatarFallback } from '@/components/ui/avatar';
-import DataDetailModal from '@/components/DataDetailModal';
 import { QueryStateHandler } from '@/components/QueryStateHandler';
 import PageHeader from '@/components/layout/PageHeader';
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog';
+import { formatLastSeenInfo, isRecentlyActive } from '@/utils/accountActivity';
 
 const PAGE_SIZE = 15;
-
-// Interface for component usage
-interface TeacherWithClasses {
-  id: string;
-  full_name: string;
-  phone: string | null;
-  approval_status: string;
-  user_role_id?: string;
-  classes: { id: string; name: string }[];
-}
+type TeacherFilterMode = 'all' | 'unassigned' | 'active-24h';
 
 export default function TeachersPage() {
-  const { user } = useAuth();
   const navigate = useNavigate();
   const { toast } = useToast();
 
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
-  const [selectedTeacher, setSelectedTeacher] = useState<any>(null);
-  const [showDetail, setShowDetail] = useState(false);
-  const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
+  const [filterMode, setFilterMode] = useState<TeacherFilterMode>('all');
 
-  // ── React Query Hooks ──
-  // جلب المعلمين المعتمدين مع الفلترة الفورية 0ms
-  const { 
-    data: activeData, 
-    isLoading: loadingActive, 
-    error: errorActive, 
-    refetch: refetchActive, 
-    isRefetching: isRefetchingActive 
+  const {
+    data: activeData,
+    isLoading: loadingActive,
+    error: errorActive,
+    refetch: refetchActive,
+    isRefetching: isRefetchingActive,
   } = useTeachers(page, PAGE_SIZE, search, 'معتمد');
 
-  // جلب المعلمين المنتظرين (قائمة صغيرة عادةً، نكتفي بالصفحة الأولى)
-  const { data: pendingData, 
-    isLoading: loadingPending,
-    refetch: refetchPending 
+  const {
+    data: pendingData,
+    refetch: refetchPending,
   } = useTeachers(1, 100, '', 'معلق');
 
   const { data: allClassesData } = useAllClasses();
-  const allClasses: Array<{id: string; name: string; teacher_id: string | null}> = useMemo(() => allClassesData || [], [allClassesData]);
+  const allClasses: Array<{ id: string; name: string; teacher_id: string | null }> = useMemo(
+    () => allClassesData || [],
+    [allClassesData],
+  );
   const { data: branding } = useBranding();
-  
-  const deleteMutation = useDeleteTeacher();
   const actionMutation = useTeacherAction();
 
   const teachers = useMemo(() => {
-    return (activeData?.data || []).map(t => ({
+    return (activeData?.data || []).map((t) => ({
       ...t,
-      classes: allClasses.filter(c => c.teacher_id === t.id).map(c => ({ id: c.id, name: c.name }))
+      classes: allClasses.filter((c) => c.teacher_id === t.id).map((c) => ({ id: c.id, name: c.name })),
     }));
   }, [activeData, allClasses]);
 
   const pendingTeachers = pendingData?.data || [];
   const totalItems = activeData?.count || 0;
 
-  const handleSearch = (val: string) => { setSearch(val); setPage(1); };
+  const totalAssignedClasses = useMemo(
+    () => teachers.reduce((acc, t) => acc + t.classes.length, 0),
+    [teachers],
+  );
+  const activeTodayCount = useMemo(
+    () => teachers.filter((t) => isRecentlyActive(t.last_seen, 24)).length,
+    [teachers],
+  );
+  const unassignedCount = useMemo(
+    () => teachers.filter((t) => t.classes.length === 0).length,
+    [teachers],
+  );
 
-  const handleShowDetail = (teacher: any) => {
-    setSelectedTeacher(teacher);
-    setShowDetail(true);
+  const filteredTeachers = useMemo(() => {
+    if (filterMode === 'unassigned') return teachers.filter((t) => t.classes.length === 0);
+    if (filterMode === 'active-24h') return teachers.filter((t) => isRecentlyActive(t.last_seen, 24));
+    return teachers;
+  }, [teachers, filterMode]);
+
+  const handleSearch = (val: string) => {
+    setSearch(val);
+    setPage(1);
   };
 
-  const handleDeleteTeacher = async (id: string) => {
-    try {
-      await deleteMutation.mutateAsync(id);
-      toast({ title: 'تم التنفيذ', description: 'تم إلغاء صلاحيات المعلم بنجاح' });
-      setShowDetail(false);
-    } catch (err: any) {
-      toast({ title: 'خطأ', description: 'فشل في إلغاء صلاحيات المعلم', variant: 'destructive' });
-    } finally {
-      setDeleteTargetId(null);
-    }
+  const handleFilterChange = (mode: TeacherFilterMode) => {
+    setFilterMode(mode);
+    setPage(1);
   };
 
   const handleAction = async (userId: string, status: 'approved' | 'rejected') => {
     try {
       await actionMutation.mutateAsync({ userId, status });
-      toast({ title: 'تم الحفظ', description: status === 'approved' ? 'تمت الموافقة على المعلم' : 'تم رفض الطلب' });
-      // إعادة جلب البيانات بعد الموافقة/الرفض
+      toast({
+        title: 'تم الحفظ',
+        description: status === 'approved' ? 'تمت الموافقة على المعلم' : 'تم رفض الطلب',
+      });
       refetchActive();
       refetchPending();
     } catch (err: any) {
@@ -118,7 +102,7 @@ export default function TeachersPage() {
 
   const copyLink = () => {
     if (!branding?.slug) {
-      toast({ title: 'تنبيه', description: 'جاري تحميل بيانات المدرسة...', variant: 'default' });
+      toast({ title: 'تنبيه', description: 'جاري تحميل بيانات المدرسة...' });
       return;
     }
     const link = `${window.location.origin}/register/teachers/${branding.slug}`;
@@ -127,203 +111,250 @@ export default function TeachersPage() {
   };
 
   return (
-    <>
-      <div className="flex flex-col gap-6 md:gap-8 animate-in fade-in slide-in-from-bottom-4 duration-700 max-w-[1400px] mx-auto text-right pb-28 md:pb-10 px-2 md:px-0">
-        <PageHeader
-          icon={GraduationCap}
-          title="إدارة الكادر التعليمي"
-          subtitle="إحصائيات الهيئة التدريسية، توزيع الأعباء، وطلبات الانضمام"
-          action={
-            <button
-              onClick={copyLink}
-              className="h-12 px-8 rounded-2xl bg-slate-900 text-white font-black text-sm hover:scale-[1.02] active:scale-95 transition-all shadow-xl shadow-slate-200 gap-3 flex items-center"
-            >
-              <Copy className="w-4 h-4 ml-2" /> نسخ رابط التسجيل
-            </button>
-          }
+    <div className="flex flex-col gap-6 animate-in fade-in slide-in-from-bottom-4 duration-500 max-w-[1400px] mx-auto text-right pb-24 md:pb-12 px-2 sm:px-0">
+      <PageHeader
+        icon={GraduationCap}
+        title="إدارة المعلمين"
+        subtitle="إدارة الكادر التدريسي، النشاط الفعلي، وتوزيع الفصول"
+        action={
+          <Button
+            onClick={copyLink}
+            className="h-11 px-5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-black text-xs sm:text-sm gap-2 shadow-md"
+          >
+            <Copy className="w-4 h-4" /> نسخ رابط انضمام المعلمين
+          </Button>
+        }
+      />
+
+      {/* Consistent Responsive KPI Row */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <KPIStat label="إجمالي المعتمدين" value={totalItems} icon={GraduationCap} tone="slate" />
+        <KPIStat label="الفصول المغطاة" value={totalAssignedClasses} icon={Briefcase} tone="indigo" />
+        <KPIStat label="نشطون خلال 24 ساعة" value={activeTodayCount} icon={Activity} tone="emerald" />
+        <KPIStat
+          label="طلبات بانتظار المراجعة"
+          value={pendingTeachers.length}
+          icon={Clock}
+          tone={pendingTeachers.length > 0 ? 'amber' : 'slate'}
         />
+      </div>
 
-        {/* Registration Link & Stats */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
-           <div className="md:col-span-1 premium-card p-5 border border-indigo-100 bg-indigo-50/50 flex flex-col justify-center items-start gap-3">
-             <div className="flex items-center gap-2">
-               <LinkIcon className="w-5 h-5 text-indigo-600" />
-               <h3 className="font-black text-indigo-900 text-sm">رابط انضمام المعلمين</h3>
-             </div>
-             <p className="text-[10px] text-indigo-600/70 font-medium leading-relaxed">انسخ هذا الرابط وأرسله للمعلمين الجدد لإنشاء حساباتهم.</p>
-             <Button onClick={copyLink} className="w-full mt-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold h-10 text-xs gap-2 rounded-xl shadow-lg shadow-indigo-200">
-               <Copy className="w-4 h-4" /> نسخ الرابط
-             </Button>
-           </div>
-           
-           <div className="md:col-span-3 grid grid-cols-1 sm:grid-cols-3 gap-6">
-             <KPIStat label="إجمالي المعلمين المعتمدين" value={teachers.length} icon={GraduationCap} color="indigo" />
-             <KPIStat label="الفصول المغطاة" value={teachers.reduce((acc, t) => acc + t.classes.length, 0)} icon={Briefcase} color="emerald" />
-             <KPIStat label="طلبات الانضمام" value={pendingTeachers.length} icon={Clock} color="amber" />
-           </div>
-        </div>
-
-        {/* Pending Approvals */}
-               {/* Pending Approvals */}
-        {pendingTeachers.length > 0 && (
-          <div className="premium-card border-amber-100 bg-amber-50/10 p-6 overflow-hidden relative">
-            <h2 className="text-lg font-black text-amber-900 flex items-center gap-2 mb-6"><Clock className="w-5 h-5 text-amber-600" /> طلبات انضمام في انتظار المراجعة</h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-              {pendingTeachers.map(u => (
-                 <div key={u.id} className="bg-white rounded-2xl border border-amber-100 p-5 shadow-sm hover:shadow-md transition-all">
-                    <h3 className="font-bold text-slate-900 text-sm mb-1">{u.full_name}</h3>
-                    <p className="text-xs text-slate-500 mb-4" dir="ltr">{u.phone}</p>
-                    <div className="flex gap-2">
-                      <Button 
-                        onClick={() => handleAction(u.id, 'approved')} 
-                        disabled={actionMutation.isPending && actionMutation.variables?.userId === u.id} 
-                        className="flex-1 h-9 rounded-xl bg-emerald-50 text-emerald-600 hover:bg-emerald-500 hover:text-white font-bold text-xs gap-1.5 p-0"
-                      >
-                        <ShieldCheck className="w-3.5 h-3.5" /> قبول
-                      </Button>
-                      <Button 
-                        onClick={() => handleAction(u.id, 'rejected')} 
-                        disabled={actionMutation.isPending && actionMutation.variables?.userId === u.id} 
-                        className="flex-1 h-9 rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-500 hover:text-white font-bold text-xs gap-1.5 p-0"
-                      >
-                        <XCircle className="w-3.5 h-3.5" /> رفض
-                      </Button>
-                    </div>
-                 </div>
-              ))}
-            </div>
+      {/* Pending Approvals */}
+      {pendingTeachers.length > 0 && (
+        <section className="rounded-3xl border border-amber-200 bg-amber-50/40 p-5 sm:p-6 space-y-4">
+          <h2 className="text-base font-black text-amber-900 flex items-center gap-2">
+            <Clock className="w-5 h-5 text-amber-600" />
+            طلبات انضمام بانتظار المراجعة ({pendingTeachers.length})
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+            {pendingTeachers.map((u) => (
+              <div key={u.id} className="bg-white rounded-2xl border border-amber-100 p-4 shadow-sm space-y-3">
+                <div>
+                  <h3 className="font-black text-slate-900 text-sm truncate">{u.full_name}</h3>
+                  <p className="text-xs font-bold text-slate-500 mt-0.5" dir="ltr">{u.phone}</p>
+                </div>
+                <div className="flex gap-2">
+                  <Button
+                    onClick={() => handleAction(u.id, 'approved')}
+                    disabled={actionMutation.isPending && actionMutation.variables?.userId === u.id}
+                    className="flex-1 h-9 rounded-xl bg-emerald-50 text-emerald-700 hover:bg-emerald-600 hover:text-white font-bold text-xs gap-1.5"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" /> قبول
+                  </Button>
+                  <Button
+                    onClick={() => handleAction(u.id, 'rejected')}
+                    disabled={actionMutation.isPending && actionMutation.variables?.userId === u.id}
+                    className="flex-1 h-9 rounded-xl bg-rose-50 text-rose-700 hover:bg-rose-600 hover:text-white font-bold text-xs gap-1.5"
+                  >
+                    <XCircle className="w-3.5 h-3.5" /> رفض
+                  </Button>
+                </div>
+              </div>
+            ))}
           </div>
-        )}
+        </section>
+      )}
 
-        {/* Search & Filter - Scaled Down */}
-        <div className="relative group ml-auto w-full max-w-md">
-          <Search className="absolute right-5 top-1/2 -translate-y-1/2 w-4.5 h-4.5 text-slate-300 group-focus-within:text-indigo-600 transition-colors" />
-          <Input 
-            placeholder="ابحث عن معلم..." 
+      {/* Search & Filter Toolbar */}
+      <div className="bg-white rounded-3xl border border-slate-100 p-4 shadow-sm flex flex-col md:flex-row md:items-center gap-3">
+        <div className="relative flex-1">
+          <Search className="absolute right-4 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-400" />
+          <Input
+            placeholder="ابحث باسم المعلم أو رقم الهاتف..."
             value={search}
-            onChange={e => handleSearch(e.target.value)}
-            className="h-12 pr-12 pl-6 rounded-[20px] border-none bg-white text-sm font-bold shadow-sm transition-all focus:ring-4 focus:ring-indigo-600/5" 
+            onChange={(e) => handleSearch(e.target.value)}
+            className="h-11 pr-11 pl-4 rounded-2xl border-slate-200 bg-slate-50 focus:bg-white font-bold text-sm"
           />
         </div>
 
-        <QueryStateHandler
-          loading={loadingActive}
-          error={errorActive}
-          data={activeData?.data || []}
-          onRetry={refetchActive}
-          isRefetching={isRefetchingActive}
-          loadingMessage="جاري مزامنة بيانات المعلمين..."
-          errorMessage="فشل تحميل قائمة المعلمين."
-          emptyMessage="لا يوجد معلمون مسجلون حالياً."
-          isEmpty={teachers.length === 0}
-          actionLabel="نسخ رابط انضمام المعلمين"
-          onAction={copyLink}
-          actionIcon={<Copy className="w-4 h-4 ml-1.5" />}
-        >
-          <div className="space-y-6">
-            <div className="flex items-center justify-between px-1">
-              <span className="text-[10px] font-black text-slate-300 uppercase tracking-widest">
-                {totalItems} معلم — الصفحة {page}
-              </span>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
-              {teachers.map(t => (
-                <TeacherCard key={t.id} teacher={t as any} onClick={() => navigate(`/teachers/${t.id}`)} />
-              ))}
-            </div>
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
+          {[
+            { id: 'all' as const, label: `الكل (${totalItems})` },
+            { id: 'active-24h' as const, label: `نشط مؤخراً (${activeTodayCount})` },
+            { id: 'unassigned' as const, label: `بدون فصول (${unassignedCount})` },
+          ].map((pill) => (
+            <button
+              key={pill.id}
+              onClick={() => handleFilterChange(pill.id)}
+              className={cn(
+                'px-3.5 py-2 rounded-xl text-xs font-black whitespace-nowrap transition-all border shrink-0',
+                filterMode === pill.id
+                  ? 'bg-slate-900 text-white border-slate-900 shadow-sm'
+                  : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300',
+              )}
+            >
+              {pill.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* Directory Grid */}
+      <QueryStateHandler
+        loading={loadingActive}
+        error={errorActive}
+        data={activeData?.data || []}
+        onRetry={refetchActive}
+        isRefetching={isRefetchingActive}
+        loadingMessage="جاري مزامنة بيانات المعلمين..."
+        errorMessage="فشل تحميل قائمة المعلمين."
+        emptyMessage="لا يوجد معلمون مطابقون للبحث."
+        isEmpty={filteredTeachers.length === 0}
+        actionLabel="نسخ رابط انضمام المعلمين"
+        onAction={copyLink}
+        actionIcon={<Copy className="w-4 h-4 ml-1.5" />}
+      >
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+            {filteredTeachers.map((t) => (
+              <TeacherCard key={t.id} teacher={t} onClick={() => navigate(`/teachers/${t.id}`)} />
+            ))}
+          </div>
+
+          {filterMode === 'all' && (
             <DataPagination
               currentPage={page}
               totalItems={totalItems}
               pageSize={PAGE_SIZE}
               onPageChange={setPage}
             />
-          </div>
-        </QueryStateHandler>
-      </div>
-
-      <AlertDialog open={!!deleteTargetId} onOpenChange={(open) => { if (!open) setDeleteTargetId(null); }}>
-        <AlertDialogContent dir="rtl">
-          <AlertDialogHeader>
-            <AlertDialogTitle>حذف حساب المعلم</AlertDialogTitle>
-            <AlertDialogDescription>
-              هل أنت متأكد من حذف حساب هذا المعلم؟ سيؤدي ذلك لإلغاء صلاحياته بالكامل.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter className="gap-2">
-            <AlertDialogCancel>إلغاء</AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-red-600 hover:bg-red-700 text-white"
-              onClick={() => deleteTargetId && handleDeleteTeacher(deleteTargetId)}
-            >
-              {deleteMutation.isPending ? 'جاري الحذف...' : 'حذف'}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
-    </>
+          )}
+        </div>
+      </QueryStateHandler>
+    </div>
   );
 }
 
-function KPIStat({ label, value, icon: Icon, color }: any) {
-  const configs: any = {
-    indigo: "bg-white text-slate-900 border-slate-100",
-    emerald: "bg-emerald-600 text-white border-emerald-600 shadow-emerald-200/40",
-    amber: "bg-amber-500 text-white border-amber-500 shadow-amber-200/40",
+function KPIStat({
+  label,
+  value,
+  icon: Icon,
+  tone,
+}: {
+  label: string;
+  value: number;
+  icon: React.ElementType;
+  tone: 'slate' | 'indigo' | 'emerald' | 'amber';
+}) {
+  const toneMap = {
+    slate: 'bg-white border-slate-100 text-slate-900',
+    indigo: 'bg-white border-indigo-100 text-slate-900',
+    emerald: 'bg-white border-emerald-100 text-slate-900',
+    amber: 'bg-amber-50/70 border-amber-200 text-amber-950',
   };
+  const iconTone = {
+    slate: 'bg-slate-100 text-slate-700',
+    indigo: 'bg-indigo-50 text-indigo-600',
+    emerald: 'bg-emerald-50 text-emerald-600',
+    amber: 'bg-amber-100 text-amber-700',
+  };
+
   return (
-    <div className={cn("premium-card p-5 border flex items-center gap-5 transition-all hover:translate-y-[-2px]", configs[color])}>
-       <div className={cn("w-10 h-10 rounded-xl flex items-center justify-center shadow-inner", color === 'indigo' ? "bg-slate-50 text-indigo-600" : "bg-white/20 text-white")}>
-          <Icon className="w-5 h-5" />
-       </div>
-       <div>
-          <p className={cn("text-[9px] font-black uppercase tracking-widest opacity-60 mb-0.5", color === 'indigo' ? "text-slate-400" : "text-white")}>{label}</p>
-          <h3 className="text-xl font-black">{value}</h3>
-       </div>
+    <div className={cn('rounded-2xl border p-4 sm:p-5 flex items-center gap-3.5 shadow-sm', toneMap[tone])}>
+      <div className={cn('w-11 h-11 rounded-xl flex items-center justify-center shrink-0', iconTone[tone])}>
+        <Icon className="w-5 h-5" />
+      </div>
+      <div className="min-w-0">
+        <p className="text-[11px] font-bold text-slate-500 truncate">{label}</p>
+        <p className="text-2xl font-black mt-0.5 leading-none">{value}</p>
+      </div>
     </div>
   );
 }
 
-function TeacherCard({ teacher, onClick }: { teacher: Teacher & { classes: {id: string, name: string}[] }; onClick: () => void }) {
+function TeacherCard({
+  teacher,
+  onClick,
+}: {
+  teacher: Teacher & { classes: { id: string; name: string }[] };
+  onClick: () => void;
+}) {
+  const seen = formatLastSeenInfo(teacher.last_seen);
+
   return (
-    <div className="group premium-card p-0 overflow-hidden hover:translate-y-[-4px] transition-all duration-500 text-right cursor-pointer" onClick={onClick}>
-      <div className="p-6 space-y-6">
-         <div className="flex items-center gap-4">
-            <Avatar className="w-12 h-12 rounded-xl group-hover:rotate-3 transition-transform">
-               <AvatarFallback className="bg-slate-50 text-slate-400 text-sm font-black border border-slate-100">{teacher.full_name[0]}</AvatarFallback>
-            </Avatar>
-            <div className="min-w-0">
-               <h3 className="text-lg font-black text-slate-900 leading-none mb-1.5 group-hover:text-indigo-600 truncate">{teacher.full_name}</h3>
-               <div className="flex items-center gap-2 text-slate-400">
-                  <Phone className="w-3 h-3" />
-                  <span className="text-[10px] font-black tracking-tight">{teacher.phone || 'غير مسجل'}</span>
-               </div>
+    <button
+      onClick={onClick}
+      className="text-right bg-white rounded-3xl border border-slate-100 p-5 shadow-sm hover:shadow-md hover:border-emerald-200 transition-all flex flex-col justify-between gap-4 group h-full"
+    >
+      <div className="space-y-3.5 w-full">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-11 h-11 rounded-2xl bg-emerald-50 text-emerald-700 font-black text-sm flex items-center justify-center shrink-0 group-hover:bg-slate-900 group-hover:text-white transition-colors">
+              {teacher.full_name?.[0] || <GraduationCap className="w-5 h-5" />}
             </div>
-         </div>
-
-         <div className="p-4 rounded-2xl bg-slate-50 border border-slate-100 space-y-3">
-             <div className="flex justify-between items-center text-[9px] font-black uppercase tracking-widest">
-                <span className="text-slate-400">الفصول المسندة</span>
-                <span className="text-indigo-600">{teacher.classes.length} فصول</span>
-             </div>
-             <div className="flex flex-wrap gap-1.5">
-                {teacher.classes.slice(0, 2).map(c => (
-                  <Badge key={c.id} variant="secondary" className="bg-white border-slate-100 text-[8px] font-black px-2 py-0.5 rounded-lg">
-                    {c.name}
-                  </Badge>
-                ))}
-                {teacher.classes.length > 2 && (
-                  <span className="text-[8px] font-black text-slate-300 self-center">+{teacher.classes.length - 2}</span>
-                )}
-             </div>
+            <div className="min-w-0">
+              <h3 className="text-sm font-black text-slate-900 truncate group-hover:text-emerald-700 transition-colors">
+                {teacher.full_name}
+              </h3>
+              <p className="text-[11px] font-bold text-slate-400 flex items-center gap-1 mt-0.5" dir="ltr">
+                <Phone className="w-3 h-3 shrink-0" />
+                {teacher.phone || 'غير مسجل'}
+              </p>
+            </div>
           </div>
 
-          <div className="flex gap-4 pt-2 border-t border-slate-50">
-             <Button onClick={onClick} className="flex-1 h-11 rounded-xl bg-slate-900 text-white font-black group-hover:bg-indigo-600 transition-all flex items-center justify-center gap-2 text-xs">
-                الملف الشخصي
-             </Button>
+          <Badge
+            className={cn(
+              'border-none font-black text-[10px] px-2 py-0.5 rounded-full shrink-0',
+              seen.isOnlineNow
+                ? 'bg-emerald-50 text-emerald-700'
+                : seen.isActiveToday
+                  ? 'bg-blue-50 text-blue-700'
+                  : 'bg-slate-100 text-slate-500',
+            )}
+          >
+            {seen.label}
+          </Badge>
+        </div>
+
+        <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100 space-y-2">
+          <div className="flex items-center justify-between text-[11px] font-bold">
+            <span className="text-slate-500 flex items-center gap-1">
+              <School className="w-3.5 h-3.5 text-indigo-500" />
+              الفصول المسندة
+            </span>
+            <span className="font-black text-indigo-700">{teacher.classes.length} فصول</span>
           </div>
+          {teacher.classes.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {teacher.classes.slice(0, 2).map((c) => (
+                <Badge key={c.id} variant="secondary" className="bg-white border border-slate-200 text-[10px] font-bold px-2 py-0.5 rounded-lg">
+                  {c.name}
+                </Badge>
+              ))}
+              {teacher.classes.length > 2 && (
+                <span className="text-[10px] font-black text-slate-400 self-center">+{teacher.classes.length - 2}</span>
+              )}
+            </div>
+          )}
+        </div>
       </div>
-    </div>
+
+      <div className="pt-3 border-t border-slate-100 w-full flex items-center justify-between text-xs font-black text-slate-500 group-hover:text-emerald-700 transition-colors">
+        <span>إدارة الحساب والتفاصيل</span>
+        <ChevronLeft className="w-4 h-4 transition-transform group-hover:-translate-x-1" />
+      </div>
+    </button>
   );
 }
 
@@ -341,7 +372,7 @@ export function EditTeacherModal({ teacher, onClose }: { teacher: Teacher; onClo
     if (!fullName.trim()) return;
     setLoading(true);
     setError('');
-    
+
     try {
       await updateMutation.mutateAsync({
         id: teacher.id,
@@ -360,33 +391,49 @@ export function EditTeacherModal({ teacher, onClose }: { teacher: Teacher; onClo
 
   return (
     <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-md flex items-center justify-center z-[100] p-4 text-right animate-in fade-in" onClick={onClose}>
-      <div className="bg-white border border-slate-100 shadow-2xl w-full max-w-lg p-8 rounded-[40px] animate-in zoom-in-95 relative overflow-hidden" onClick={e => e.stopPropagation()}>
-        <div className="absolute top-0 right-0 w-24 h-24 bg-indigo-50/50 rounded-bl-[80px]" />
-        <h2 className="text-2xl font-black text-slate-900 mb-8 tracking-tight relative z-10">تعديل بيانات المعلم</h2>
-        
-        <form onSubmit={handleSave} className="space-y-5 relative z-10">
+      <div className="bg-white border border-slate-100 shadow-2xl w-full max-w-md p-6 sm:p-8 rounded-3xl animate-in zoom-in-95 relative overflow-hidden" onClick={(e) => e.stopPropagation()}>
+        <h2 className="text-xl font-black text-slate-900 mb-6">تعديل بيانات المعلم</h2>
+
+        <form onSubmit={handleSave} className="space-y-4">
           <div className="space-y-1.5">
-            <label className="text-[10px] font-black text-slate-400 mr-2 uppercase tracking-widest">الاسم الكامل *</label>
-            <Input value={fullName} onChange={e => setFullName(e.target.value)}
-              className="h-12 px-5 rounded-xl border-slate-100 bg-slate-50 focus:bg-white focus:ring-primary/10 font-bold text-sm" />
+            <label className="text-xs font-black text-slate-500 mr-1">الاسم الكامل *</label>
+            <Input
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
+              className="h-11 px-4 rounded-xl border-slate-200 bg-slate-50 focus:bg-white font-bold text-sm"
+            />
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-[10px] font-black text-slate-400 mr-2 uppercase tracking-widest">رقم الهاتف</label>
-            <Input type="tel" value={phone} onChange={e => setPhone(e.target.value)}
-              className="h-12 px-5 rounded-xl border-slate-100 bg-slate-50 focus:bg-white focus:ring-primary/10 font-bold text-sm"
-              placeholder="05xxxxxxxx" dir="ltr" />
+            <label className="text-xs font-black text-slate-500 mr-1">رقم الهاتف</label>
+            <Input
+              type="tel"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              className="h-11 px-4 rounded-xl border-slate-200 bg-slate-50 focus:bg-white font-bold text-sm"
+              placeholder="01xxxxxxxxx"
+              dir="ltr"
+            />
           </div>
 
-          {error && <p className="text-rose-500 text-[10px] font-black bg-rose-50 p-3 rounded-xl">{error}</p>}
-          
-          <div className="flex gap-3 pt-4">
-            <Button type="submit" disabled={loading}
-              className="flex-1 h-12 rounded-xl bg-slate-900 text-white font-black shadow-lg hover:bg-primary transition-all text-sm">
+          {error && <p className="text-rose-600 text-xs font-bold bg-rose-50 p-3 rounded-xl">{error}</p>}
+
+          <div className="flex gap-2.5 pt-2">
+            <Button
+              type="submit"
+              disabled={loading}
+              className="flex-1 h-11 rounded-xl bg-slate-900 text-white font-black hover:bg-slate-800 text-sm"
+            >
               {loading ? 'جاري الحفظ...' : 'حفظ التغييرات'}
             </Button>
-            <Button type="button" onClick={onClose} variant="ghost"
-              className="flex-1 h-12 rounded-xl bg-slate-50 text-slate-500 font-black text-sm">إلغاء</Button>
+            <Button
+              type="button"
+              onClick={onClose}
+              variant="outline"
+              className="h-11 px-5 rounded-xl font-bold text-sm"
+            >
+              إلغاء
+            </Button>
           </div>
         </form>
       </div>

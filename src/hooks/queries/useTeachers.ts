@@ -16,6 +16,7 @@ export interface Teacher {
   school_id: string | null;
   approval_status: string;
   created_at: string;
+  last_seen?: string | null;
   user_role_id?: string;
 }
 
@@ -51,7 +52,7 @@ export async function fetchAllTeachers(user: { schoolId?: string | null; isSuper
 
   let profsQuery = supabase
     .from('profiles')
-    .select('id, full_name, phone, email, school_id, created_at')
+    .select('id, full_name, phone, email, school_id, created_at, last_seen')
     .order('full_name');
 
   if (!user?.isSuperAdmin && user?.schoolId) {
@@ -157,7 +158,7 @@ export function useTeacher(id: string | undefined | null) {
       if (!id) return null;
       let q = supabase
         .from('profiles')
-        .select('id, full_name, phone, email, school_id, created_at')
+        .select('id, full_name, phone, email, school_id, created_at, last_seen')
         .eq('id', id);
 
       if (user?.schoolId) {

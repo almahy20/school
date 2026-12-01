@@ -21,6 +21,7 @@ const getTypeConfig = (type: string) => {
     case 'fee_payment':
       return { icon: CreditCard, color: 'text-amber-500' };
     case 'new_grade':
+    case 'new_exam':
       return { icon: GraduationCap, color: 'text-indigo-500' };
     case 'attendance_alert':
       return { icon: AlertCircle, color: 'text-rose-500' };
@@ -118,6 +119,10 @@ export default function RealtimeNotificationsManager() {
         if (roomId) {
           qc.invalidateQueries({ queryKey: ['class-chat-messages', roomId] });
         }
+      }
+
+      if (role === 'parent' && newNotification.type === 'new_exam') {
+        qc.invalidateQueries({ queryKey: ['parent-electronic-exams'], exact: false });
       }
 
       const category = getNotificationCategory(newNotification.type);

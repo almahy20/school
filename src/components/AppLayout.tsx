@@ -19,6 +19,7 @@ import GlobalSyncIndicator from './GlobalSyncIndicator';
 
 export interface AppLayoutOutletContext {
   setHideBottomNav: (v: boolean) => void;
+  setIsExamMode?: (v: boolean) => void;
 }
 
 export function useAppLayoutOutlet() {
@@ -34,15 +35,23 @@ export default function AppLayout({ children, hideBottomNav }: Props) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [overrideHideBottomNav, setOverrideHideBottomNav] = useState(false);
+  const [isExamMode, setIsExamMode] = useState(false);
   const { user } = useAuth();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const location = useLocation();
 
-  // Reset override whenever the route changes
+  // Reset overrides whenever the route changes
   useEffect(() => {
     setOverrideHideBottomNav(false);
+    setIsExamMode(false);
   }, [location.pathname]);
+
+  useEffect(() => {
+    if (isExamMode) {
+      setSidebarOpen(false);
+    }
+  }, [isExamMode]);
 
   const { data: unreadCounts } = useUnreadCounts();
   const unreadCount = unreadCounts?.unread || 0;
@@ -58,7 +67,9 @@ export default function AppLayout({ children, hideBottomNav }: Props) {
     (location.pathname === '/conversations' && location.search.includes('chat=admin'));
 
   const shouldHideBottomNav = Boolean(hideBottomNav || isChatRoomRoute || overrideHideBottomNav);
-  const hasBottomNav = !shouldHideBottomNav; // BottomNav shows for ALL roles on mobile (md:hidden) unless in chat room
+  const isFixedChatShell = Boolean(shouldHideBottomNav && !isExamMode);
+  const hideAllChrome = Boolean(shouldHideBottomNav || isExamMode);
+  const hasBottomNav = !hideAllChrome; // BottomNav shows for ALL roles on mobile (md:hidden) unless hidden
   
   const [logoError, setLogoError] = useState(false);
 
@@ -136,19 +147,19 @@ export default function AppLayout({ children, hideBottomNav }: Props) {
   return (
     <div className={cn(
       "w-full font-cairo selection:bg-primary/20 bg-[#F8FAFC]",
-      shouldHideBottomNav ? "h-screen h-[100dvh] overflow-hidden flex flex-col" : "min-h-screen flex flex-col"
+      isFixedChatShell ? "h-screen h-[100dvh] overflow-hidden flex flex-col" : "min-h-screen flex flex-col"
     )} dir="rtl">
       {/* Network Offline/Online Status Banner */}
-      <NetworkStatusBanner />
+      {!isExamMode && <NetworkStatusBanner />}
 
       {/* Global Background Sync Indicator & Delay Alert */}
-      <GlobalSyncIndicator />
+      {!isExamMode && <GlobalSyncIndicator />}
 
       {/* Dynamic Background Noise/Texture */}
       <div className="fixed inset-0 bg-white opacity-[0.03] pointer-events-none z-0" />
 
-      {/* Mobile Glass Header - Hidden on full-screen chat rooms */}
-      {!shouldHideBottomNav && (
+      {/* Mobile Glass Header - Hidden on full-screen chat rooms & active exam */}
+      {!hideAllChrome && (
         <div className="lg:hidden h-16 sm:h-20 bg-white/70 backdrop-blur-2xl border-b border-slate-100 sticky top-0 z-[60] shadow-sm flex items-center justify-between px-4 sm:px-6 py-3 sm:py-4 no-print">
           <div className="flex items-center gap-3">
             <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-2xl flex items-center justify-center text-white shadow-lg overflow-hidden bg-slate-900 shrink-0">
@@ -211,7 +222,7 @@ export default function AppLayout({ children, hideBottomNav }: Props) {
       )}
 
       {/* Sidebar Overlay (Mobile) */}
-      {sidebarOpen && (
+      {!isExamMode && sidebarOpen && (
         <div
           className="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-[70] lg:hidden animate-in fade-in duration-300"
           onClick={() => setSidebarOpen(false)}
@@ -219,21 +230,24 @@ export default function AppLayout({ children, hideBottomNav }: Props) {
       )}
 
       {/* Fixed Desktop Sidebar Container */}
-      <aside className={cn(
-        "fixed inset-y-0 right-0 w-72 z-[80] transition-all duration-500 ease-in-out transform shadow-2xl lg:translate-x-0 bg-slate-900 no-print",
-        sidebarOpen ? 'translate-x-0' : 'translate-x-full lg:translate-x-0'
-      )}>
-        <Sidebar onClose={() => setSidebarOpen(false)} />
-      </aside>
+      {!isExamMode && (
+        <aside className={cn(
+          "fixed inset-y-0 right-0 w-72 z-[80] transition-all duration-500 ease-in-out transform shadow-2xl lg:translate-x-0 bg-slate-900 no-print",
+          sidebarOpen ? 'translate-x-0' : 'translate-x-full lg:translate-x-0'
+        )}>
+          <Sidebar onClose={() => setSidebarOpen(false)} />
+        </aside>
+      )}
 
       {/* Global Modals & Prompts */}
-      <GlobalAnnouncement />
-      <PushNotificationPrompt />
+      {!isExamMode && <GlobalAnnouncement />}
+      {!isExamMode && <PushNotificationPrompt />}
 
       {/* Main Content Area */}
       <main className={cn(
-        "lg:mr-72 flex flex-col bg-[#F8FAFC] transition-none relative w-full lg:w-[calc(100%-18rem)]",
-        shouldHideBottomNav ? "h-screen h-[100dvh] overflow-hidden" : "min-h-screen"
+        "flex flex-col bg-[#F8FAFC] transition-none relative w-full",
+        !isExamMode && "lg:mr-72 lg:w-[calc(100%-18rem)]",
+        isFixedChatShell ? "h-screen h-[100dvh] overflow-hidden" : "min-h-screen"
       )}>
         {/* Abstract Background Gradients */}
         <div 
@@ -245,8 +259,8 @@ export default function AppLayout({ children, hideBottomNav }: Props) {
           className="absolute bottom-[-5%] left-[-5%] w-[50%] h-[50%] bg-violet-500/10 rounded-full blur-[120px] pointer-events-none animate-pulse" 
         />
 
-        {/* Desktop Header Navigation - Hidden on full-screen chat rooms */}
-        {!shouldHideBottomNav && (
+        {/* Desktop Header Navigation - Hidden on full-screen chat rooms & active exam */}
+        {!hideAllChrome && (
           <div className="hidden lg:flex h-16 xl:h-20 items-center justify-between px-8 xl:px-12 relative z-50 sticky top-0 bg-[#F8FAFC]/90 backdrop-blur-2xl border-b border-slate-200/50 shrink-0 no-print">
           <div className="flex items-center gap-4">
             <div className="p-1 px-4 xl:px-5 rounded-full text-[9px] xl:text-[10px] font-black uppercase tracking-[0.2em] border bg-white text-slate-500 border-slate-200 shadow-sm">
@@ -329,7 +343,7 @@ export default function AppLayout({ children, hideBottomNav }: Props) {
         {/* Content Section */}
         <div className={cn(
           "flex-1 w-full relative z-10",
-          shouldHideBottomNav ? "p-0 h-full min-h-0 overflow-hidden flex flex-col" : "px-4 sm:px-6 md:px-8 lg:px-10 py-5 sm:py-6"
+          isFixedChatShell ? "p-0 h-full min-h-0 overflow-hidden flex flex-col" : isExamMode ? "p-0 min-h-screen flex flex-col" : "px-4 sm:px-6 md:px-8 lg:px-10 py-5 sm:py-6"
         )}>
           <Suspense fallback={
             <div className="w-full py-20 flex flex-col items-center justify-center gap-3">
@@ -337,12 +351,12 @@ export default function AppLayout({ children, hideBottomNav }: Props) {
               <span className="text-xs font-bold text-slate-400">جاري فتح الصفحة...</span>
             </div>
           }>
-            {children || <Outlet context={{ setHideBottomNav: setOverrideHideBottomNav }} />}
+            {children || <Outlet context={{ setHideBottomNav: setOverrideHideBottomNav, setIsExamMode }} />}
           </Suspense>
         </div>
 
-        {/* Sticky Footer - Hidden on full-screen chat rooms */}
-        {!shouldHideBottomNav && (
+        {/* Sticky Footer - Hidden on full-screen chat rooms & active exam */}
+        {!hideAllChrome && (
           <footer className={cn(
             "py-6 px-4 sm:px-6 md:px-8 lg:px-10 xl:px-16 relative z-10 border-t border-slate-200/50 bg-[#F8FAFC]/90 backdrop-blur-2xl mt-auto no-print",
             hasBottomNav ? "pb-[calc(4.5rem+env(safe-area-inset-bottom,0px))] md:pb-6" : "pb-8"

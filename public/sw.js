@@ -1,6 +1,6 @@
 // Network-first navigation prevents stale HTML from requesting deleted Vite bundles.
 // ⚠️ عند تحديث هذه السطر: غيّر رقم الـ version حتى الـ SW الجديد يستبدل القديم
-const CACHE_NAME = 'school-cache-v1796159706896';
+const CACHE_NAME = 'school-cache-v1796161805447';
 const MAX_CACHE_ITEMS = 200;
 
 const PRECACHE_ASSETS = [
@@ -225,15 +225,18 @@ self.addEventListener('push', function (event) {
 
     const isImportant = data.priority === 'high' || data.urgent === true || isMessage;
 
-    // ✅ FIX #2: tag فريد لكل إشعار عشان ما يتلغاش إشعار قديم
-    //   استخدم notification_id لو متاح، وإلا timestamp
-    const tag = data.notification_id
-      ? `notif-${data.notification_id}`
-      : data.conversation_id
-        ? `conv-${data.conversation_id}`
-        : isMessage
-          ? `msg-${Date.now()}`
-          : `notif-${Date.now()}`;
+    // ✅ FIX #2: استخدم tag / dedup_key لمنع التكرار عند وصول نفس الإشعار من مسارين
+    const tag = data.tag
+      ? String(data.tag)
+      : data.dedup_key
+        ? String(data.dedup_key)
+        : data.notification_id
+          ? `notif-${data.notification_id}`
+          : data.conversation_id
+            ? `conv-${data.conversation_id}`
+            : isMessage
+              ? `msg-${Date.now()}`
+              : `notif-${Date.now()}`;
 
     const options = {
       body: messageBody,

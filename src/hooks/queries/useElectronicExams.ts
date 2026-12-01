@@ -6,6 +6,7 @@ import { realtimeEngine } from '@/lib/RealtimeEngine';
 import { useAuth } from '@/contexts/AuthContext';
 import { logger } from '@/utils/logger';
 import { isExamAnswerCorrect } from '@/utils/arabicSearch';
+import { sendPushToUsers } from '@/utils/pushNotifications';
 
 const db = supabase as any;
 
@@ -409,6 +410,108 @@ export function useCreateElectronicExam() {
   });
 }
 
+async function notifyClassParentsAboutPublishedExam(exam: {
+  id: string;
+  class_id: string;
+  school_id: string;
+  title: string;
+  subject: string;
+}) {
+  try {
+    const { data: studentsRows } = await db
+      .from('students')
+      .select('id, parent_phone, student_parents(parent_id)')
+      .eq('class_id', exam.class_id)
+      .eq('school_id', exam.school_id);
+
+    const parentIdSet = new Set<string>();
+    const unlinkedPhones: string[] = [];
+
+    (studentsRows || []).forEach((st: any) => {
+      const links = st.student_parents || [];
+      if (links.length > 0) {
+        links.forEach((sp: any) => {
+          if (sp?.parent_id) parentIdSet.add(sp.parent_id);
+        });
+      } else if (st.parent_phone) {
+        unlinkedPhones.push(String(st.parent_phone));
+      }
+    });
+
+    if (unlinkedPhones.length > 0) {
+      const phoneCandidates = new Set<string>();
+      unlinkedPhones.forEach((raw) => {
+        const clean = raw.replace(/[^0-9+]/g, '');
+        if (!clean) return;
+        phoneCandidates.add(raw);
+        phoneCandidates.add(clean);
+        const noZero = clean.startsWith('0') ? clean.slice(1) : clean;
+        phoneCandidates.add(`+2${noZero}`);
+        phoneCandidates.add(`2${noZero}`);
+      });
+
+      if (phoneCandidates.size > 0) {
+        const { data: matchedProfiles } = await db
+          .from('profiles')
+          .select('id')
+          .eq('school_id', exam.school_id)
+          .in('phone', Array.from(phoneCandidates));
+        (matchedProfiles || []).forEach((p: any) => {
+          if (p?.id) parentIdSet.add(p.id);
+        });
+      }
+    }
+
+    const parentIds = Array.from(parentIdSet);
+    if (parentIds.length === 0) return;
+
+    const notifTitle = `اختبار إلكتروني جديد: ${exam.title}`;
+    const notifBody = `تم نشر اختبار مادة ${exam.subject} — يمكن للطالب البدء الآن`;
+    const dedupKey = `exam-${exam.id}`;
+
+    // Insert in-app notifications if the SQL trigger is not yet active on the database
+    try {
+      const { data: existingNotifs } = await db
+        .from('notifications')
+        .select('id')
+        .contains('metadata', { exam_id: exam.id })
+        .limit(1);
+
+      if (!existingNotifs || existingNotifs.length === 0) {
+        await db.from('notifications').insert(
+          parentIds.map((parentId) => ({
+            user_id: parentId,
+            school_id: exam.school_id,
+            type: 'new_exam',
+            title: notifTitle,
+            message: notifBody,
+            is_read: false,
+            metadata: {
+              exam_id: exam.id,
+              class_id: exam.class_id,
+              url: '/exams',
+              dedup_key: dedupKey,
+            },
+          }))
+        );
+      }
+    } catch (notifInsertErr) {
+      logger.warn('[notifyPublishedExam] Notification table insert fallback skipped:', notifInsertErr);
+    }
+
+    await sendPushToUsers({
+      userIds: parentIds,
+      title: notifTitle,
+      body: notifBody,
+      url: '/exams',
+      type: 'new_exam',
+      dedupKey,
+    });
+  } catch (err) {
+    logger.warn('[notifyPublishedExam] Failed to notify parents:', err);
+  }
+}
+
 /** تحديث بيانات اختبار */
 export function useUpdateElectronicExam() {
   const queryClient = useQueryClient();
@@ -430,6 +533,17 @@ export function useUpdateElectronicExam() {
     }) => {
       const { id, class_id, ...updates } = data;
       void class_id;
+
+      let previousStatus: ExamStatus | undefined;
+      if (updates.status === 'published') {
+        const { data: prev } = await db
+          .from('electronic_exams')
+          .select('status')
+          .eq('id', id)
+          .maybeSingle();
+        previousStatus = prev?.status;
+      }
+
       let { data: exam, error } = await db
         .from('electronic_exams')
         .update({ ...updates, updated_at: new Date().toISOString() })
@@ -450,6 +564,17 @@ export function useUpdateElectronicExam() {
         error = retry.error;
       }
       if (error) throw error;
+
+      if (exam && updates.status === 'published' && previousStatus !== 'published') {
+        void notifyClassParentsAboutPublishedExam({
+          id: exam.id,
+          class_id: exam.class_id,
+          school_id: exam.school_id,
+          title: exam.title,
+          subject: exam.subject,
+        });
+      }
+
       return exam;
     },
     onSuccess: () => {

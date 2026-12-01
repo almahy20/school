@@ -181,6 +181,38 @@ async function buildAppUserFromDirectQueries(supaUser: SupabaseUser): Promise<Ap
 // فينفّذ applySession الـ RPC، ثم login() ينفّذه مرة أخرى لنفس المستخدم في نفس اللحظة.
 // بدون هذه الخريطة يُطلق طلبان متطابقان على get_complete_user_data (≈300-500ms مهدورة).
 const inFlightUserData = new Map<string, Promise<AppUser | null>>();
+const LAST_SEEN_THROTTLE_MS = 3 * 60 * 1000;
+const lastSeenTouchCache = new Map<string, number>();
+
+function touchProfileLastSeen(userId: string | undefined | null) {
+  if (!userId) return;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+  const now = Date.now();
+  const memPrev = lastSeenTouchCache.get(userId) || 0;
+  if (now - memPrev < LAST_SEEN_THROTTLE_MS) return;
+
+  try {
+    const storedPrev = Number(localStorage.getItem(`last_seen_touch_${userId}`) || '0');
+    if (now - storedPrev < LAST_SEEN_THROTTLE_MS) {
+      lastSeenTouchCache.set(userId, storedPrev);
+      return;
+    }
+    localStorage.setItem(`last_seen_touch_${userId}`, String(now));
+  } catch {
+    // ignore storage errors
+  }
+
+  lastSeenTouchCache.set(userId, now);
+  void Promise.resolve(
+    supabase
+      .from('profiles')
+      .update({ last_seen: new Date().toISOString() })
+      .eq('id', userId)
+  ).catch(() => {
+    // non-fatal background heartbeat
+  });
+}
 
 async function getAppUserData(supaUser: SupabaseUser): Promise<AppUser | null> {
   const inFlight = inFlightUserData.get(supaUser.id);
@@ -466,6 +498,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return;
     }
 
+    touchProfileLastSeen(s.user.id);
+
     if (loadingUserIdRef.current === s.user.id) {
       logger.log('[Auth] Background RPC skipped — already loading for this user');
       return;
@@ -705,6 +739,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (typeof navigator !== 'undefined' && !navigator.onLine) return;
       supabase.auth.getSession().then(({ data: { session: current } }) => {
         if (current) {
+          touchProfileLastSeen(current.user?.id);
           const expiresAt = current.expires_at ?? 0;
           if (expiresAt - Math.floor(Date.now() / 1000) < 15 * 60) silentRefresh();
         } else {

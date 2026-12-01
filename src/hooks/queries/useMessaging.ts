@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tansta
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { logger } from '@/utils/logger';
+import { sendPushToUser } from '@/utils/pushNotifications';
 
 export function useProfiles(search = '', page = 1, pageSize = 20) {
   const { user, session } = useAuth();
@@ -88,11 +89,40 @@ export function useSendMessage() {
         student_id: studentId || null
       }));
 
-      const { error: msgError } = await supabase.from('messages').insert(messages);
+      const { data: insertedRows, error: msgError } = await supabase
+        .from('messages')
+        .insert(messages)
+        .select('id, receiver_id');
       if (msgError) {
         logger.error('Message insert error:', msgError);
         throw msgError;
       }
+
+      const senderTitle = `رسالة جديدة من ${senderName || user.fullName || 'إدارة المدرسة'}`;
+      const bodyPreview = content.trim().slice(0, 140);
+
+      // Fire-and-forget background push directly so delivery never depends solely on pg_net Vault
+      void (async () => {
+        try {
+          const rows = Array.isArray(insertedRows) && insertedRows.length > 0
+            ? insertedRows
+            : targets.map((receiver_id) => ({ id: null as string | null, receiver_id }));
+          await Promise.allSettled(
+            rows.map((row) =>
+              sendPushToUser({
+                userId: row.receiver_id,
+                title: senderTitle,
+                body: bodyPreview,
+                url: '/messages',
+                type: 'broadcast_message',
+                dedupKey: row.id ? `msg-${row.id}` : undefined,
+              })
+            )
+          );
+        } catch (pushErr) {
+          logger.warn('[useSendMessage] Direct background push warning:', pushErr);
+        }
+      })();
 
       return { targets, content };
     },

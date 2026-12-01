@@ -29,6 +29,7 @@ export function getNotificationCategory(
     case 'class_chat_message':
       return 'messages';
     case 'new_grade':
+    case 'new_exam':
       return 'grades';
     case 'attendance_alert':
       return 'attendance';
@@ -63,6 +64,9 @@ export function resolveNotificationRoute(
   }
   if (type === 'broadcast_message' || type === 'teacher_message') {
     return userRole === 'parent' ? '/conversations' : '/manage-conversations';
+  }
+  if (type === 'new_exam') {
+    return userRole === 'parent' ? '/exams' : '/classes';
   }
   if (type === 'new_grade') {
     if (userRole === 'parent') return studentId ? `/parent/child/${studentId}` : '/';

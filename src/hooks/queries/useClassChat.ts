@@ -4,6 +4,8 @@ import { supabase } from '@/integrations/supabase/client';
 import { realtimeEngine } from '@/lib/RealtimeEngine';
 import { useAuth } from '@/contexts/AuthContext';
 import { useEffect, useMemo } from 'react';
+import { logger } from '@/utils/logger';
+import { sendPushToUsers } from '@/utils/pushNotifications';
 
 const db = supabase as any;
 
@@ -335,6 +337,50 @@ export function useSendClassChatMessage() {
         .single();
 
       if (error) throw error;
+
+      // Fire-and-forget background push to class parents
+      void (async () => {
+        try {
+          const { data: room } = await db
+            .from('class_chat_rooms')
+            .select('class_id, school_id')
+            .eq('id', roomId)
+            .maybeSingle();
+
+          if (!room) return;
+
+          const { data: studentsRows } = await db
+            .from('students')
+            .select('id, student_parents(parent_id)')
+            .eq('class_id', room.class_id)
+            .eq('school_id', room.school_id);
+
+          const parentIds: string[] = [];
+          (studentsRows || []).forEach((st: any) => {
+            (st.student_parents || []).forEach((sp: any) => {
+              if (sp?.parent_id && sp.parent_id !== user.id) {
+                parentIds.push(sp.parent_id);
+              }
+            });
+          });
+
+          if (parentIds.length > 0) {
+            const senderName = user.fullName || 'ولي أمر';
+            await sendPushToUsers({
+              userIds: parentIds,
+              title: 'رسالة جديدة في دردشة الفصل',
+              body: `${senderName}: ${content.trim().slice(0, 120)}`,
+              url: `/conversations/class/${roomId}`,
+              type: 'class_chat_message',
+              roomId,
+              dedupKey: data?.id ? `chat-msg-${data.id}` : undefined,
+            });
+          }
+        } catch (pushErr) {
+          logger.warn('[useSendClassChatMessage] Direct push warning:', pushErr);
+        }
+      })();
+
       return data;
     },
     onSuccess: (_, vars) => {

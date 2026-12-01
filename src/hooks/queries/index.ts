@@ -22,3 +22,4 @@ export * from './useUsers';
 export * from './useConversations';
 export * from './useElectronicExams';
 export * from './useClassChat';
+export * from './useAccountActivity';
