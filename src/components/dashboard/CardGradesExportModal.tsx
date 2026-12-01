@@ -16,11 +16,11 @@ import {
   FileDown,
   Loader2,
   School,
+  X,
 } from 'lucide-react';
 import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
 import { QueryStateHandler } from '@/components/QueryStateHandler';
-import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 
 interface SubjectTemplate {
@@ -36,6 +36,33 @@ const ABSENT_VALUES = new Set(['غائب', 'غ', 'غياب', 'absent']);
 function isAbsentScore(val?: string | null): boolean {
   if (!val) return false;
   return ABSENT_VALUES.has(val.trim().toLowerCase());
+}
+
+const SCORE_BADGE_STYLES: Record<string, { backgroundColor: string; color: string }> = {
+  'ممتاز': { backgroundColor: '#d1fae5', color: '#065f46' },
+  'جيد جداً': { backgroundColor: '#dbeafe', color: '#1e40af' },
+  'جيد': { backgroundColor: '#fef3c7', color: '#92400e' },
+  'مقبول': { backgroundColor: '#ecfdf5', color: '#047857' },
+  'مجتاز': { backgroundColor: '#ecfdf5', color: '#047857' },
+  'غير مجتاز': { backgroundColor: '#ffe4e6', color: '#be123c' },
+  'ضعيف': { backgroundColor: '#ffe4e6', color: '#be123c' },
+  'يحتاج لمتابعة': { backgroundColor: '#ffe4e6', color: '#be123c' },
+  'غائب': { backgroundColor: '#ffe4e6', color: '#be123c' },
+};
+
+function getScoreBadgeStyle(label?: string | null): React.CSSProperties | undefined {
+  if (!label) return undefined;
+  const palette = SCORE_BADGE_STYLES[label.trim()];
+  if (!palette) return undefined;
+  return {
+    backgroundColor: palette.backgroundColor,
+    color: palette.color,
+    fontWeight: 800,
+    padding: '3px 10px',
+    borderRadius: '6px',
+    display: 'inline-block',
+    whiteSpace: 'nowrap',
+  };
 }
 
 interface CardGradesExportModalProps {
@@ -253,7 +280,13 @@ export function CardGradesExportModal({
     });
   }, [students, subjects, folderName, hasNumericSubjects, totalMaxScore, subjectExamDates, attendanceMap]);
 
-  // Direct A4 Landscape PDF download without opening browser print dialog
+  // Compute a spacious A4-landscape layout width so columns never compress or wrap awkwardly
+  const landscapeDocWidth = useMemo(
+    () => Math.max(1140, 340 + subjects.length * 115 + (hasNumericSubjects ? 260 : 0)),
+    [subjects.length, hasNumericSubjects]
+  );
+
+  // Direct A4 Landscape PDF download rendered cleanly from an explicit wide landscape clone
   const handleExportPdf = async () => {
     const reportElement = document.getElementById('card-grades-printable-doc');
     if (!reportElement) {
@@ -262,16 +295,52 @@ export function CardGradesExportModal({
     }
 
     setIsExportingPdf(true);
+    let exportWrapper: HTMLDivElement | null = null;
     try {
       if (document.fonts && document.fonts.ready) {
         await document.fonts.ready;
       }
 
-      const canvas = await html2canvas(reportElement, {
-        scale: 2,
+      const scale = 2;
+      exportWrapper = document.createElement('div');
+      exportWrapper.style.position = 'fixed';
+      exportWrapper.style.left = '-100000px';
+      exportWrapper.style.top = '0';
+      exportWrapper.style.zIndex = '-1';
+      exportWrapper.style.backgroundColor = '#ffffff';
+      exportWrapper.style.direction = 'rtl';
+      exportWrapper.style.width = `${landscapeDocWidth}px`;
+      exportWrapper.style.margin = '0';
+      exportWrapper.style.padding = '0';
+
+      const clonedDoc = reportElement.cloneNode(true) as HTMLElement;
+      clonedDoc.removeAttribute('id');
+      clonedDoc.style.width = `${landscapeDocWidth}px`;
+      clonedDoc.style.minWidth = `${landscapeDocWidth}px`;
+      clonedDoc.style.maxWidth = 'none';
+      clonedDoc.style.margin = '0';
+      clonedDoc.style.border = 'none';
+      clonedDoc.style.borderRadius = '0';
+      clonedDoc.style.boxShadow = 'none';
+      clonedDoc.style.padding = '24px 28px';
+      clonedDoc.style.backgroundColor = '#ffffff';
+
+      exportWrapper.appendChild(clonedDoc);
+      document.body.appendChild(exportWrapper);
+
+      // Snap multi-page breaks to table row bottoms so rows are never sliced mid-text
+      const clonedRect = clonedDoc.getBoundingClientRect();
+      const rowBottomsPx = Array.from(clonedDoc.querySelectorAll('tbody tr'))
+        .map((tr) => (tr.getBoundingClientRect().bottom - clonedRect.top) * scale)
+        .filter((y) => Number.isFinite(y) && y > 0);
+
+      const canvas = await html2canvas(clonedDoc, {
+        scale,
         useCORS: true,
         backgroundColor: '#ffffff',
         logging: false,
+        width: landscapeDocWidth,
+        windowWidth: landscapeDocWidth,
       });
 
       const pdf = new jsPDF({
@@ -296,7 +365,18 @@ export function CardGradesExportModal({
         let pageIndex = 0;
 
         while (offsetY < canvas.height) {
-          const sliceHeightPx = Math.min(pxPerPage, canvas.height - offsetY);
+          const maxEnd = Math.min(canvas.height, offsetY + pxPerPage);
+          let sliceEnd = maxEnd;
+          if (maxEnd < canvas.height && rowBottomsPx.length > 0) {
+            const safeBreak = rowBottomsPx
+              .filter((y) => y > offsetY + 60 && y <= maxEnd)
+              .pop();
+            if (safeBreak) {
+              sliceEnd = Math.floor(safeBreak);
+            }
+          }
+
+          const sliceHeightPx = Math.max(1, sliceEnd - offsetY);
           const pageCanvas = document.createElement('canvas');
           pageCanvas.width = canvas.width;
           pageCanvas.height = sliceHeightPx;
@@ -318,12 +398,12 @@ export function CardGradesExportModal({
           }
 
           if (pageIndex > 0) {
-            pdf.addPage();
+            pdf.addPage('a4', 'landscape');
           }
           const sliceHeightMm = (sliceHeightPx * contentWidth) / canvas.width;
           pdf.addImage(pageCanvas.toDataURL('image/png'), 'PNG', margin, margin, contentWidth, sliceHeightMm);
 
-          offsetY += sliceHeightPx;
+          offsetY = sliceEnd;
           pageIndex += 1;
         }
       }
@@ -335,6 +415,9 @@ export function CardGradesExportModal({
       console.error('PDF export error:', err);
       toast.error('حدث خطأ أثناء إنشاء ملف PDF');
     } finally {
+      if (exportWrapper && exportWrapper.parentNode) {
+        exportWrapper.parentNode.removeChild(exportWrapper);
+      }
       setIsExportingPdf(false);
     }
   };
@@ -342,38 +425,43 @@ export function CardGradesExportModal({
   return (
     <Dialog open={isOpen} onOpenChange={open => { if (!open) onClose(); }}>
       <DialogContent
-        className="max-w-6xl max-h-[92vh] flex flex-col p-0 overflow-hidden bg-slate-50 border-slate-200 text-right rounded-[32px]"
+        hideCloseButton
+        className="w-[96vw] max-w-[1320px] h-[92vh] max-h-[92vh] flex flex-col p-0 overflow-hidden bg-slate-50 border-slate-200 text-right rounded-3xl sm:rounded-3xl gap-0 shadow-2xl"
         dir="rtl"
       >
         <DialogTitle className="sr-only">تصدير كشف درجات الطلاب</DialogTitle>
 
         {/* Modal Top Header & Actions */}
-        <div className="p-5 sm:p-6 bg-white border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-4 shrink-0 shadow-xs">
-          <div className="flex items-center gap-3.5">
-            <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0 shadow-inner">
-              <FileDown className="w-6 h-6" />
+        <div className="px-5 sm:px-7 py-4 bg-white border-b border-slate-200/90 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-11 h-11 rounded-2xl bg-indigo-50 border border-indigo-100 text-indigo-600 flex items-center justify-center shrink-0">
+              <FileDown className="w-5 h-5" />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-lg font-black text-slate-900">تصدير كشف الدرجات</h2>
-                <Badge className="bg-indigo-100 text-indigo-700 hover:bg-indigo-100 border-indigo-200 font-bold text-xs">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-base sm:text-lg font-black text-slate-900">تصدير كشف الدرجات</h2>
+                <Badge className="bg-indigo-50 text-indigo-700 hover:bg-indigo-50 border-indigo-200 font-bold text-xs px-2.5">
                   {folderName}
                 </Badge>
               </div>
-              <div className="flex items-center gap-2 mt-1 flex-wrap">
-                <span className="text-xs text-slate-400 font-bold">
-                  {className} • {subjects.length} مواد دراسية • {students.length} طالب • A4 أفقي
-                </span>
+              <div className="flex items-center gap-2 mt-1 flex-wrap text-xs text-slate-500 font-bold">
+                <span>{className}</span>
+                <span className="text-slate-300">•</span>
+                <span>{subjects.length} مواد دراسية</span>
+                <span className="text-slate-300">•</span>
+                <span>{students.length} طالب</span>
+                <span className="text-slate-300">•</span>
+                <span className="text-indigo-600">A4 أفقي</span>
               </div>
             </div>
           </div>
 
           {/* Action Buttons */}
-          <div className="flex items-center gap-2.5 flex-wrap justify-end">
+          <div className="flex items-center gap-2 shrink-0 justify-end">
             <Button
               onClick={handleExportPdf}
               disabled={isExportingPdf || isLoading || students.length === 0}
-              className="h-11 px-5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs gap-2 shadow-md transition-all"
+              className="h-10 px-5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs gap-2 shadow-sm transition-all"
             >
               {isExportingPdf ? (
                 <>
@@ -387,40 +475,47 @@ export function CardGradesExportModal({
                 </>
               )}
             </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={onClose}
+              aria-label="إغلاق"
+              className="h-10 w-10 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+            >
+              <X className="w-4 h-4" />
+            </Button>
           </div>
         </div>
 
         {/* Settings Bar */}
-        <div className="px-6 py-3 bg-slate-100/90 border-b border-slate-200 flex items-center justify-between gap-4 flex-wrap text-xs font-bold text-slate-600 shrink-0">
-          <div className="flex items-center gap-5 flex-wrap">
-            {/* Toggle options */}
-            <div className="flex items-center gap-2">
-              <Switch checked={showSchoolHeader} onCheckedChange={setShowSchoolHeader} id="hdr" />
-              <label htmlFor="hdr" className="cursor-pointer text-slate-700 select-none">ترويسة المدرسة</label>
-            </div>
+        <div className="px-5 sm:px-7 py-2.5 bg-slate-50/90 border-b border-slate-200/80 flex items-center gap-2.5 flex-wrap text-xs font-bold text-slate-700 shrink-0">
+          <div className="flex items-center gap-2 bg-white border border-slate-200/80 rounded-xl px-3 py-1.5 shadow-2xs">
+            <Switch checked={showSchoolHeader} onCheckedChange={setShowSchoolHeader} id="hdr" />
+            <label htmlFor="hdr" className="cursor-pointer select-none">ترويسة المدرسة</label>
+          </div>
 
-            {hasNumericSubjects && (
-              <>
-                <div className="flex items-center gap-2">
-                  <Switch checked={showTotals} onCheckedChange={setShowTotals} id="tot" />
-                  <label htmlFor="tot" className="cursor-pointer text-slate-700 select-none">المجموع</label>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Switch checked={showPercentage} onCheckedChange={setShowPercentage} id="pct" />
-                  <label htmlFor="pct" className="cursor-pointer text-slate-700 select-none">النسبة والتقدير</label>
-                </div>
-              </>
-            )}
+          {hasNumericSubjects && (
+            <>
+              <div className="flex items-center gap-2 bg-white border border-slate-200/80 rounded-xl px-3 py-1.5 shadow-2xs">
+                <Switch checked={showTotals} onCheckedChange={setShowTotals} id="tot" />
+                <label htmlFor="tot" className="cursor-pointer select-none">المجموع</label>
+              </div>
+              <div className="flex items-center gap-2 bg-white border border-slate-200/80 rounded-xl px-3 py-1.5 shadow-2xs">
+                <Switch checked={showPercentage} onCheckedChange={setShowPercentage} id="pct" />
+                <label htmlFor="pct" className="cursor-pointer select-none">النسبة والتقدير</label>
+              </div>
+            </>
+          )}
 
-            <div className="flex items-center gap-2">
-              <Switch checked={showSignatures} onCheckedChange={setShowSignatures} id="sig" />
-              <label htmlFor="sig" className="cursor-pointer text-slate-700 select-none">التوقيعات والختم</label>
-            </div>
+          <div className="flex items-center gap-2 bg-white border border-slate-200/80 rounded-xl px-3 py-1.5 shadow-2xs">
+            <Switch checked={showSignatures} onCheckedChange={setShowSignatures} id="sig" />
+            <label htmlFor="sig" className="cursor-pointer select-none">التوقيعات والختم</label>
           </div>
         </div>
 
-        {/* Modal Scrollable Document Preview */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 bg-slate-200/60 flex justify-center">
+        {/* Modal Scrollable Landscape Document Preview */}
+        <div className="flex-1 overflow-auto p-4 sm:p-6 bg-slate-200/75">
           <QueryStateHandler
             loading={isLoading}
             error={error}
@@ -430,11 +525,15 @@ export function CardGradesExportModal({
             isEmpty={students.length === 0}
             emptyMessage="لا يوجد طلاب في هذا الفصل."
           >
-            {/* The Exact Printable Container */}
+            {/* The Exact A4-Landscape Printable Container */}
             <div
               id="card-grades-printable-doc"
-              className="bg-white rounded-2xl shadow-xl p-6 sm:p-8 text-slate-900 mx-auto transition-all border border-slate-200 w-full max-w-[1100px]"
-              style={{ fontFamily: "'Cairo', 'Segoe UI', Tahoma, sans-serif" }}
+              className="bg-white rounded-2xl shadow-lg p-6 sm:p-7 text-slate-900 mx-auto border border-slate-200/90"
+              style={{
+                fontFamily: "'Cairo', 'Segoe UI', Tahoma, sans-serif",
+                width: `${landscapeDocWidth}px`,
+                minWidth: `${landscapeDocWidth}px`,
+              }}
             >
               {/* Header */}
               {showSchoolHeader && (
@@ -483,25 +582,25 @@ export function CardGradesExportModal({
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px', direction: 'rtl' }}>
                 <thead>
                   <tr style={{ backgroundColor: '#1e293b', color: '#ffffff' }}>
-                    <th style={{ padding: '10px 6px', width: '36px', textAlign: 'center', border: '1.5px solid #64748b', backgroundColor: '#1e293b', color: '#ffffff', fontWeight: 900 }}>
+                    <th style={{ padding: '10px 8px', width: '44px', textAlign: 'center', border: '1.5px solid #64748b', backgroundColor: '#1e293b', color: '#ffffff', fontWeight: 900, whiteSpace: 'nowrap' }}>
                       <span style={{ color: '#ffffff' }}>م</span>
                     </th>
-                    <th style={{ padding: '10px 12px', textAlign: 'right', minWidth: '160px', border: '1.5px solid #64748b', backgroundColor: '#1e293b', color: '#ffffff', fontWeight: 900 }}>
+                    <th style={{ padding: '10px 14px', textAlign: 'right', minWidth: '185px', border: '1.5px solid #64748b', backgroundColor: '#1e293b', color: '#ffffff', fontWeight: 900, whiteSpace: 'nowrap' }}>
                       <span style={{ color: '#ffffff' }}>اسم الطالب</span>
                     </th>
                     {subjects.map(s => (
                       <th
                         key={s.id}
                         style={{
-                          padding: '10px 6px',
+                          padding: '10px 8px',
                           textAlign: 'center',
                           border: '1.5px solid #64748b',
-                          minWidth: '85px',
+                          minWidth: '95px',
                           backgroundColor: '#1e293b',
                           color: '#ffffff',
                         }}
                       >
-                        <div className="th-subject-name" style={{ color: '#ffffff', fontWeight: 900, fontSize: '13px', lineHeight: 1.3 }}>
+                        <div className="th-subject-name" style={{ color: '#ffffff', fontWeight: 900, fontSize: '13px', lineHeight: 1.35 }}>
                           {s.subject}
                         </div>
                         {s.score_type !== 'text' && (
@@ -512,17 +611,17 @@ export function CardGradesExportModal({
                       </th>
                     ))}
                     {hasNumericSubjects && showTotals && (
-                      <th className="total-header" style={{ padding: '10px 6px', textAlign: 'center', border: '1.5px solid #64748b', minWidth: '70px', backgroundColor: '#312e81', color: '#ffffff', fontWeight: 900 }}>
+                      <th className="total-header" style={{ padding: '10px 8px', textAlign: 'center', border: '1.5px solid #64748b', minWidth: '78px', backgroundColor: '#312e81', color: '#ffffff', fontWeight: 900, whiteSpace: 'nowrap' }}>
                         <div style={{ color: '#ffffff', fontWeight: 900 }}>المجموع</div>
                         <div style={{ fontSize: '11px', fontWeight: 700, color: '#c7d2fe', marginTop: '2px' }}>({totalMaxScore})</div>
                       </th>
                     )}
                     {hasNumericSubjects && showPercentage && (
                       <>
-                        <th style={{ padding: '10px 6px', textAlign: 'center', border: '1.5px solid #64748b', minWidth: '65px', backgroundColor: '#1e1b4b', color: '#ffffff', fontWeight: 900 }}>
+                        <th style={{ padding: '10px 8px', textAlign: 'center', border: '1.5px solid #64748b', minWidth: '72px', backgroundColor: '#1e1b4b', color: '#ffffff', fontWeight: 900, whiteSpace: 'nowrap' }}>
                           <span style={{ color: '#ffffff' }}>النسبة</span>
                         </th>
-                        <th style={{ padding: '10px 6px', textAlign: 'center', border: '1.5px solid #64748b', minWidth: '80px', backgroundColor: '#0f172a', color: '#ffffff', fontWeight: 900 }}>
+                        <th style={{ padding: '10px 10px', textAlign: 'center', border: '1.5px solid #64748b', minWidth: '100px', backgroundColor: '#0f172a', color: '#ffffff', fontWeight: 900, whiteSpace: 'nowrap' }}>
                           <span style={{ color: '#ffffff' }}>التقدير</span>
                         </th>
                       </>
@@ -536,10 +635,10 @@ export function CardGradesExportModal({
                       className={idx % 2 === 1 ? 'bg-zebra' : ''}
                       style={{ backgroundColor: idx % 2 === 1 ? '#f8fafc' : '#ffffff' }}
                     >
-                      <td style={{ padding: '6px', textAlign: 'center', color: '#64748b', border: '1.5px solid #94a3b8' }}>
+                      <td style={{ padding: '8px', textAlign: 'center', color: '#64748b', border: '1.5px solid #94a3b8', whiteSpace: 'nowrap' }}>
                         {idx + 1}
                       </td>
-                      <td className="student-name-cell" style={{ padding: '6px 12px', textAlign: 'right', fontWeight: 800, border: '1.5px solid #94a3b8' }}>
+                      <td className="student-name-cell" style={{ padding: '8px 14px', textAlign: 'right', fontWeight: 800, border: '1.5px solid #94a3b8', whiteSpace: 'nowrap' }}>
                         {row.name}
                       </td>
                       {row.subjectScores.map(scoreItem => {
@@ -550,11 +649,12 @@ export function CardGradesExportModal({
                         else if (scoreItem.score === 'جيد') badgeClass = 'badge-good';
                         else if (scoreItem.score === 'مجتاز') badgeClass = 'badge-pass';
                         else if (scoreItem.score === 'غير مجتاز' || scoreItem.score === 'ضعيف') badgeClass = 'badge-fail';
+                        const badgeStyle = !scoreItem.isAbsent ? getScoreBadgeStyle(scoreItem.score) : undefined;
 
                         return (
                           <td
                             key={scoreItem.subjectId}
-                            style={{ padding: '6px', textAlign: 'center', border: '1.5px solid #94a3b8' }}
+                            style={{ padding: '8px 6px', textAlign: 'center', border: '1.5px solid #94a3b8', whiteSpace: 'nowrap' }}
                           >
                             {scoreItem.isAbsent ? (
                               <span
@@ -563,9 +663,10 @@ export function CardGradesExportModal({
                                   backgroundColor: '#ffe4e6',
                                   color: '#be123c',
                                   fontWeight: 800,
-                                  padding: '2px 8px',
+                                  padding: '3px 10px',
                                   borderRadius: '6px',
                                   display: 'inline-block',
+                                  whiteSpace: 'nowrap',
                                 }}
                               >
                                 غائب
@@ -597,7 +698,7 @@ export function CardGradesExportModal({
                                 )}
                               </span>
                             ) : (
-                              <span className={badgeClass}>
+                              <span className={badgeClass} style={badgeStyle}>
                                 {scoreItem.score}
                               </span>
                             )}
@@ -605,25 +706,26 @@ export function CardGradesExportModal({
                         );
                       })}
                       {hasNumericSubjects && showTotals && (
-                        <td className="total-cell" style={{ padding: '6px', textAlign: 'center', fontWeight: 900, backgroundColor: '#eef2ff', color: '#1e1b4b', border: '1.5px solid #94a3b8' }}>
+                        <td className="total-cell" style={{ padding: '8px', textAlign: 'center', fontWeight: 900, backgroundColor: '#eef2ff', color: '#1e1b4b', border: '1.5px solid #94a3b8', whiteSpace: 'nowrap' }}>
                           {row.totalNumericScore}
                         </td>
                       )}
                       {hasNumericSubjects && showPercentage && (
                         <>
-                          <td className="pct-cell" style={{ padding: '6px', textAlign: 'center', fontWeight: 900, color: '#4338ca', border: '1.5px solid #94a3b8' }}>
+                          <td className="pct-cell" style={{ padding: '8px', textAlign: 'center', fontWeight: 900, color: '#4338ca', border: '1.5px solid #94a3b8', whiteSpace: 'nowrap' }}>
                             {row.percentage}
                           </td>
-                          <td style={{ padding: '6px', textAlign: 'center', border: '1.5px solid #94a3b8' }}>
+                          <td style={{ padding: '8px 10px', textAlign: 'center', border: '1.5px solid #94a3b8', whiteSpace: 'nowrap' }}>
                             <span
-                              className={cn(
+                              style={getScoreBadgeStyle(row.generalEvaluation)}
+                              className={
                                 row.generalEvaluation === 'ممتاز' ? 'badge-excellent' :
                                 row.generalEvaluation === 'جيد جداً' ? 'badge-very-good' :
                                 row.generalEvaluation === 'جيد' ? 'badge-good' :
                                 row.generalEvaluation === 'مقبول' ? 'badge-pass' :
                                 row.generalEvaluation === 'غائب' ? 'badge-absent' :
                                 row.generalEvaluation === 'لم يُرصد' ? 'badge-ungraded' : ''
-                              )}
+                              }
                             >
                               {row.generalEvaluation}
                             </span>

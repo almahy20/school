@@ -6,10 +6,12 @@ import { CardGradesExportModal } from '@/components/dashboard/CardGradesExportMo
 const mockPdfSave = vi.fn();
 const mockPdfAddImage = vi.fn();
 const mockPdfAddPage = vi.fn();
+const mockJsPdfCtor = vi.fn();
 const mockHtml2Canvas = vi.fn();
 
 vi.mock('jspdf', () => ({
-  jsPDF: vi.fn(function MockJsPDF(this: any) {
+  jsPDF: vi.fn(function MockJsPDF(this: any, options: unknown) {
+    mockJsPdfCtor(options);
     this.internal = {
       pageSize: {
         getWidth: () => 297,
@@ -143,6 +145,7 @@ describe('CardGradesExportModal PDF-only & Attendance Status', () => {
 
     const exportBtn = screen.getByRole('button', { name: /تصدير كـ PDF/i });
     expect(exportBtn).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'إغلاق' })).toBeInTheDocument();
 
     await waitFor(() => {
       expect(exportBtn).not.toBeDisabled();
@@ -154,7 +157,15 @@ describe('CardGradesExportModal PDF-only & Attendance Status', () => {
       expect(mockPdfSave).toHaveBeenCalledTimes(1);
     });
 
+    expect(mockJsPdfCtor).toHaveBeenCalledWith({
+      orientation: 'landscape',
+      unit: 'mm',
+      format: 'a4',
+    });
     expect(mockHtml2Canvas).toHaveBeenCalledTimes(1);
+    const [, html2canvasOpts] = mockHtml2Canvas.mock.calls[0];
+    expect(html2canvasOpts.width).toBeGreaterThanOrEqual(1140);
+    expect(html2canvasOpts.windowWidth).toBeGreaterThanOrEqual(1140);
     expect(mockPdfAddImage).toHaveBeenCalledTimes(1);
     expect(mockPdfSave).toHaveBeenCalledWith('كشف_درجات_أكتوبر_الأول أ.pdf');
     expect(printSpy).not.toHaveBeenCalled();
