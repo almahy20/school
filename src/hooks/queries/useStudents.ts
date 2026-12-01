@@ -27,51 +27,54 @@ import {
 
 export { normalizeArabic, normalizeStudentName, buildArabicSearchPatterns, matchesArabic };
 
+export async function fetchAllStudents(
+  user: Pick<AppUser, 'id' | 'schoolId' | 'isSuperAdmin' | 'role'>
+): Promise<Student[]> {
+  if (!user?.isSuperAdmin && !user?.schoolId) return [];
+
+  let teacherClassIds: string[] = [];
+  if (user.role === 'teacher') {
+    const { data: teacherClasses } = await supabase
+      .from('classes')
+      .select('id')
+      .eq('teacher_id', user.id);
+
+    if (teacherClasses && teacherClasses.length > 0) {
+      teacherClassIds = teacherClasses.map(c => c.id);
+    } else {
+      return [];
+    }
+  }
+
+  // ✅ FIX: Only fetch core columns without heavy relations
+  let q = supabase
+    .from('students')
+    .select('id, name, class_id, parent_phone, school_id, monthly_fee, created_at');
+
+  if (!user.isSuperAdmin && user.schoolId) {
+    q = q.eq('school_id', user.schoolId);
+  }
+  if (user.role === 'teacher' && teacherClassIds.length > 0) {
+    q = q.in('class_id', teacherClassIds);
+  }
+
+  const { data, error } = await q.order('name');
+  if (error) throw error;
+  return (data || []) as Student[];
+}
+
 // ─── useAllStudents Hook (Lightweight cached fetch for count/mapping) ────────
 export function useAllStudents() {
   const { user, session } = useAuth();
-  
+
   const queryKey = ['students', 'all', user?.schoolId, user?.role, user?.id];
-  
+
   return useQuery({
     queryKey,
-    queryFn: async (): Promise<Student[]> => {
-      if (!user?.isSuperAdmin && !user?.schoolId) return [];
-
-      let teacherClassIds: string[] = [];
-      if (user.role === 'teacher') {
-        const { data: teacherClasses } = await supabase
-          .from('classes')
-          .select('id')
-          .eq('teacher_id', user.id);
-        
-        if (teacherClasses && teacherClasses.length > 0) {
-          teacherClassIds = teacherClasses.map(c => c.id);
-        } else {
-          return [];
-        }
-      }
-
-      // ✅ FIX: Only fetch core columns without heavy relations
-      let q = supabase
-        .from('students')
-        .select('id, name, class_id, parent_phone, school_id, monthly_fee, created_at');
-
-      if (!user.isSuperAdmin && user.schoolId) {
-        q = q.eq('school_id', user.schoolId);
-      }
-      if (user.role === 'teacher' && teacherClassIds.length > 0) {
-        q = q.in('class_id', teacherClassIds);
-      }
-
-      const { data, error } = await q.order('name');
-      if (error) throw error;
-      return (data || []) as Student[];
-    },
+    queryFn: () => fetchAllStudents(user!),
     enabled: !!(session && user?.id && (user?.schoolId || user?.isSuperAdmin)),
     placeholderData: keepPreviousData,
-    staleTime: 60 * 1000,
-    gcTime: 60 * 60 * 1000,
+    staleTime: 3 * 60 * 1000,
     refetchOnWindowFocus: false,
     retry: 2,
     retryDelay: (attemptIndex) => Math.min(500 * 2 ** attemptIndex, 5000),
@@ -289,14 +292,20 @@ export function useDeleteStudent() {
       // Snapshot previous values for all matching student queries
       const previousQueries = queryClient.getQueriesData({ queryKey: ['students'] });
 
-      // Optimistically update
+      // Optimistically update both paginated ({ data, count }) and array (['students', 'all' | 'class']) caches
       queryClient.setQueriesData({ queryKey: ['students'] }, (old: any) => {
-        if (!old || !old.data) return old;
-        return {
-          ...old,
-          data: old.data.filter((s: any) => s.id !== studentId),
-          count: Math.max(0, (old.count || 0) - 1)
-        };
+        if (!old) return old;
+        if (Array.isArray(old)) {
+          return old.filter((s: any) => s.id !== studentId);
+        }
+        if (Array.isArray(old.data)) {
+          return {
+            ...old,
+            data: old.data.filter((s: any) => s.id !== studentId),
+            count: Math.max(0, (old.count || 0) - 1),
+          };
+        }
+        return old;
       });
 
       return { previousQueries };
@@ -312,7 +321,7 @@ export function useDeleteStudent() {
     onSuccess: () => {
       toast.success('تم حذف الطالب بنجاح');
     },
-    onSettled: () => {
+    onSettled: (_data, _error, studentId) => {
       // ✅ تعديل فوري تراكمي (-1) لإجمالي الطلاب
       const allAdminStats = queryClient.getQueryCache().findAll({ queryKey: ['admin-stats'] });
       for (const q of allAdminStats) {
@@ -323,8 +332,15 @@ export function useDeleteStudent() {
           return old;
         });
       }
+      queryClient.removeQueries({ queryKey: ['child-full-details', studentId] });
+      queryClient.removeQueries({ queryKey: ['student', studentId] });
       queryClient.invalidateQueries({ queryKey: ['students'] });
       queryClient.invalidateQueries({ queryKey: ['classes'] });
+      queryClient.invalidateQueries({ queryKey: ['attendance'] });
+      queryClient.invalidateQueries({ queryKey: ['grades'] });
+      queryClient.invalidateQueries({ queryKey: ['student-grades'] });
+      queryClient.invalidateQueries({ queryKey: ['card-matrix-grades'] });
+      queryClient.invalidateQueries({ queryKey: ['card-matrix-attendance'] });
       queryClient.invalidateQueries({ queryKey: ['admin-stats'] });
       queryClient.invalidateQueries({ queryKey: ['teacher-stats'] });
       queryClient.invalidateQueries({ queryKey: ['parents'] });
@@ -369,6 +385,11 @@ export function useAddStudent() {
       }
       queryClient.invalidateQueries({ queryKey: ['students'] });
       queryClient.invalidateQueries({ queryKey: ['classes'] });
+      queryClient.invalidateQueries({ queryKey: ['attendance'] });
+      queryClient.invalidateQueries({ queryKey: ['grades'] });
+      queryClient.invalidateQueries({ queryKey: ['student-grades'] });
+      queryClient.invalidateQueries({ queryKey: ['card-matrix-grades'] });
+      queryClient.invalidateQueries({ queryKey: ['card-matrix-attendance'] });
       queryClient.invalidateQueries({ queryKey: ['admin-stats'] });
       queryClient.invalidateQueries({ queryKey: ['teacher-stats'] });
       queryClient.invalidateQueries({ queryKey: ['parents'] });
@@ -446,6 +467,11 @@ export function useUpdateStudent() {
 
       queryClient.invalidateQueries({ queryKey: ['students'] });
       queryClient.invalidateQueries({ queryKey: ['classes'] });
+      queryClient.invalidateQueries({ queryKey: ['attendance'] });
+      queryClient.invalidateQueries({ queryKey: ['grades'] });
+      queryClient.invalidateQueries({ queryKey: ['student-grades'] });
+      queryClient.invalidateQueries({ queryKey: ['card-matrix-grades'] });
+      queryClient.invalidateQueries({ queryKey: ['card-matrix-attendance'] });
       queryClient.invalidateQueries({ queryKey: ['admin-stats'] });
       queryClient.invalidateQueries({ queryKey: ['teacher-stats'] });
       queryClient.invalidateQueries({ queryKey: ['parent-children-basic'] });
@@ -507,8 +533,20 @@ export function useStudentParent(studentId: string | null | undefined) {
 
 export function useClassStudents(classId: string | null | undefined) {
   const { user } = useAuth();
+  const queryClient = useQueryClient();
   const queryKey = ['students', 'class', classId, user?.schoolId];
-  
+
+  const findClassStudentsFromAllCache = (): Student[] | undefined => {
+    if (!classId) return undefined;
+    const allQueries = queryClient.getQueriesData<Student[]>({ queryKey: ['students', 'all'] });
+    for (const [, list] of allQueries) {
+      if (Array.isArray(list) && list.length > 0) {
+        return list.filter((s) => s.class_id === classId);
+      }
+    }
+    return undefined;
+  };
+
   return useQuery({
     queryKey,
     queryFn: async () => {
@@ -523,13 +561,18 @@ export function useClassStudents(classId: string | null | undefined) {
       }
 
       const { data, error } = await q.order('name').limit(200); // حد أمان: لا مدرسة لديها أكثر من 200 طالب في فصل واحد
-      
+
       if (error) throw error;
       return data || [];
     },
+    initialData: () => findClassStudentsFromAllCache(),
+    initialDataUpdatedAt: () => {
+      const queries = queryClient.getQueryCache().findAll({ queryKey: ['students', 'all'] });
+      return queries[0]?.state.dataUpdatedAt || 0;
+    },
     enabled: !!classId && !!(user?.schoolId || user?.isSuperAdmin),
     staleTime: 3 * 60 * 1000,
-    placeholderData: keepPreviousData,
+    placeholderData: (previousData) => previousData ?? findClassStudentsFromAllCache(),
     refetchOnWindowFocus: false,
   });
 }

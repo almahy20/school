@@ -1,4 +1,5 @@
 import React from 'react';
+import { useIsRestoring } from '@tanstack/react-query';
 import { AlertCircle, RefreshCw } from 'lucide-react';
 import { Button } from './ui/button';
 import { cn } from '@/lib/utils';
@@ -72,6 +73,7 @@ export function QueryStateHandler({
   actionIcon,
 }: QueryStateHandlerProps) {
   
+  const isRestoring = useIsRestoring();
   const [showTimeoutError, setShowTimeoutError] = React.useState(false);
   const loadingStartRef = React.useRef<number>(0);
 
@@ -215,8 +217,8 @@ export function QueryStateHandler({
     );
   }
 
-  // 2. Loading State — يُعرض الـ skeleton فقط عند أول تحميل إذا لم تكن هناك بيانات سابقة أو مخزنة
-  if (loading && !isRefetching && !showTimeoutError && !hasData) {
+  // 2. Loading State — يُعرض الـ skeleton فقط عند أول تحميل أو استعادة الكاش إذا لم تكن هناك بيانات سابقة
+  if ((loading || isRestoring) && !isRefetching && !showTimeoutError && !hasData) {
     if (skeleton) {
       return <>{skeleton}</>;
     }

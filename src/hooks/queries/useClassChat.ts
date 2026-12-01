@@ -94,7 +94,6 @@ export function useAdminClassChatRooms() {
     },
     enabled: !!(session && user?.schoolId && (user?.role === 'admin' || user?.role === 'teacher')),
     staleTime: 60 * 1000,
-    gcTime: 5 * 60 * 1000,
   });
 }
 
@@ -154,7 +153,6 @@ export function useParentClassChatRooms() {
     },
     enabled: !!(session && user?.id),
     staleTime: 60 * 1000,
-    gcTime: 5 * 60 * 1000,
   });
 }
 
@@ -202,7 +200,6 @@ export function useClassChatMessages(roomId: string | null) {
     staleTime: 0,
     refetchInterval: 2500,
     refetchOnWindowFocus: true,
-    gcTime: 5 * 60 * 1000,
   });
 }
 
@@ -288,7 +285,6 @@ export function useClassChatUnreadCounts() {
     },
     enabled: !!(session && user?.id && user?.role === 'parent'),
     staleTime: 30 * 1000,
-    gcTime: 5 * 60 * 1000,
   });
 }
 

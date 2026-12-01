@@ -3,7 +3,12 @@ import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 import { isEnglishText } from '@/hooks/queries/useElectronicExams';
 import { isOptionSelectedAsCorrect } from './QuestionBuilderStep';
-import type { LocalQuestion } from './types';
+import {
+  getCleanMcqOptions,
+  getOptionLetter,
+  getOptionLetters,
+  type LocalQuestion,
+} from './types';
 
 interface ExamReviewStepProps {
   questions: LocalQuestion[];
@@ -70,7 +75,10 @@ export function PreviewQuestion({
   examLanguage: 'ar' | 'en';
 }) {
   const isEn = examLanguage === 'en' || isEnglishText(question.question_text);
-  const letters = isEn ? ['A', 'B', 'C', 'D'] : ['أ', 'ب', 'ج', 'د'];
+  const letters = getOptionLetters(isEn);
+  const cleanOptions = question.question_type === 'multiple_choice'
+    ? getCleanMcqOptions(question.options)
+    : question.options;
 
   return (
     <div dir={isEn ? 'ltr' : 'rtl'} className="border border-slate-100 rounded-2xl p-4 space-y-3">
@@ -104,7 +112,7 @@ export function PreviewQuestion({
 
       {question.question_type === 'multiple_choice' && (
         <div className="grid grid-cols-2 gap-2">
-          {question.options.map((opt, oi) => {
+          {cleanOptions.map((opt, oi) => {
             const isSelected = isOptionSelectedAsCorrect(question.correct_answer, opt, oi, letters);
             return (
               <div
@@ -116,7 +124,7 @@ export function PreviewQuestion({
                     : 'bg-slate-50 border-slate-100 text-slate-600'
                 )}
               >
-                <span className="text-xs font-black text-slate-400">{letters[oi]}</span>
+                <span className="text-xs font-black text-slate-400">{getOptionLetter(oi, isEn)}</span>
                 <span className="flex-1">{opt || '—'}</span>
                 {isSelected && (
                   <span className="text-[9px] text-emerald-600 font-black">✓</span>

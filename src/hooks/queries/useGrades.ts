@@ -2,6 +2,7 @@ import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tansta
 import { useMemo } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
+import { useClassStudents } from './useStudents';
 
 export interface ExamTemplate {
   id: string;
@@ -76,56 +77,73 @@ export function useExamTemplates(classId: string | null, subject: string | null,
 export function useStudentGrades(template: any | null, classId: string | null) {
   const { user, session } = useAuth();
   const templateId = template?.id;
-  const queryKey = ['student-grades', templateId, classId, user?.schoolId];
-  
-  return useQuery({
+  const classStudentsQuery = useClassStudents(classId);
+  const queryKey = ['grades', 'template', templateId, classId, user?.schoolId];
+
+  const gradesQuery = useQuery({
     queryKey,
     queryFn: async () => {
       if (!user?.schoolId || !classId || !templateId) return [];
-      
-      // Optimized: Single query with JOIN instead of two separate queries
-      const { data: studentsWithGrades, error } = await supabase
-        .from('students')
-        .select(`
-          id,
-          name,
-          grades!grades_student_id_fkey(
-            id,
-            score,
-            exam_template_id,
-            subject,
-            term
-          )
-        `)
-        .eq('school_id', user.schoolId)
-        .eq('class_id', classId)
-        .order('name')
-        .limit(200); // فصل دراسي — 200 طالب أقصى حد معقول
-      
-      if (error) throw error;
-      if (!studentsWithGrades?.length) return [];
 
-      // Transform data to match expected format
-      return studentsWithGrades.map(s => {
-        const grade = Array.isArray(s.grades) 
-          ? s.grades.find((g: any) => 
-              g.exam_template_id === templateId || 
-              (!g.exam_template_id && g.subject === template?.subject && g.term === (template?.term || template?.title))
-            )
-          : s.grades;
-        
-        return {
-          studentId: s.id,
-          studentName: s.name,
-          score: grade ? String(grade.score) : '',
-          gradeId: grade?.id,
-        };
-      }) as StudentGrade[];
+      // جلب درجات المادة المحددة فقط بدون إعادة جلب جدول students
+      const { data: byTemplate, error } = await supabase
+        .from('grades')
+        .select('id, student_id, score, exam_template_id, subject, term')
+        .eq('school_id', user.schoolId)
+        .eq('exam_template_id', templateId);
+
+      if (error) throw error;
+      if (byTemplate && byTemplate.length > 0) return byTemplate;
+
+      // Fallback للدرجات القديمة التي لا تحتوي على exam_template_id
+      if (template?.subject) {
+        const termValue = template?.term || template?.title;
+        let legacyQ = supabase
+          .from('grades')
+          .select('id, student_id, score, exam_template_id, subject, term')
+          .eq('school_id', user.schoolId)
+          .is('exam_template_id', null)
+          .eq('subject', template.subject);
+        if (termValue) legacyQ = legacyQ.eq('term', termValue);
+        const { data: legacyRows } = await legacyQ;
+        return legacyRows || [];
+      }
+
+      return [];
     },
     enabled: !!session && !!(user?.schoolId && classId && templateId),
     placeholderData: keepPreviousData,
     staleTime: 3 * 60 * 1000,
   });
+
+  const data = useMemo<StudentGrade[]>(() => {
+    const students = classStudentsQuery.data || [];
+    if (!students.length) return [];
+    const gradesList = gradesQuery.data || [];
+    const gradeByStudent = new Map<string, any>();
+    gradesList.forEach((g: any) => gradeByStudent.set(g.student_id, g));
+
+    return students.map((s) => {
+      const grade = gradeByStudent.get(s.id);
+      return {
+        studentId: s.id,
+        studentName: s.name,
+        score: grade ? String(grade.score) : '',
+        gradeId: grade?.id,
+      };
+    });
+  }, [classStudentsQuery.data, gradesQuery.data]);
+
+  return {
+    ...gradesQuery,
+    data,
+    isLoading: classStudentsQuery.isLoading && !(classStudentsQuery.data?.length),
+    isFetching: classStudentsQuery.isFetching || gradesQuery.isFetching,
+    error: classStudentsQuery.error || gradesQuery.error,
+    refetch: async () => {
+      await Promise.all([classStudentsQuery.refetch(), gradesQuery.refetch()]);
+    },
+  };
 }
 
 export function useCreateExamTemplate() {
@@ -228,29 +246,39 @@ export function useUpsertGrades() {
       if (newGrades.length === 0) return;
       const templateId = newGrades[0].exam_template_id;
       const classId = newGrades[0].class_id;
-      const queryKey = ['student-grades', templateId, classId];
+      const queryKey = ['grades', 'template', templateId, classId];
 
       await queryClient.cancelQueries({ queryKey });
-      const previousData = queryClient.getQueryData(queryKey);
+      const previousQueries = queryClient.getQueriesData({ queryKey });
 
-      queryClient.setQueryData(queryKey, (old: any) => {
-        if (!old) return old;
-        return old.map((s: any) => {
-          const grade = newGrades.find(g => g.student_id === s.studentId);
-          return grade ? { ...s, score: String(grade.score) } : s;
+      queryClient.setQueriesData({ queryKey }, (old: any) => {
+        const existing: any[] = Array.isArray(old) ? old : [];
+        const map = new Map<string, any>();
+        existing.forEach((g) => map.set(g.student_id, g));
+        newGrades.forEach((g) => {
+          map.set(g.student_id, {
+            ...(map.get(g.student_id) || {}),
+            student_id: g.student_id,
+            exam_template_id: g.exam_template_id,
+            score: String(g.score),
+          });
         });
+        return Array.from(map.values());
       });
 
-      return { previousData, queryKey };
+      return { previousQueries };
     },
-    onError: (err, newGrades, context) => {
-      if (context?.previousData) {
-        queryClient.setQueryData(context.queryKey, context.previousData);
+    onError: (_err, _newGrades, context) => {
+      if (context?.previousQueries) {
+        context.previousQueries.forEach(([key, val]) => {
+          queryClient.setQueryData(key, val);
+        });
       }
     },
-    onSettled: (_, __, variables) => {
+    onSettled: () => {
       queryClient.invalidateQueries({ queryKey: ['student-grades'] });
       queryClient.invalidateQueries({ queryKey: ['grades'] });
+      queryClient.invalidateQueries({ queryKey: ['card-matrix-grades'] });
       queryClient.invalidateQueries({ queryKey: ['admin-stats'] });
       queryClient.invalidateQueries({ queryKey: ['parent-dashboard-summary'] });
       queryClient.invalidateQueries({ queryKey: ['child-full-details'] });

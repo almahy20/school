@@ -2,7 +2,7 @@ import React from 'react';
 import {
   ArrowRight, Clock, XCircle,
   AlertCircle, Loader2, Check, Sparkles,
-  ShieldAlert, BookOpen, RefreshCw
+  ShieldAlert, BookOpen, RefreshCw, Timer
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
@@ -47,6 +47,9 @@ export default function ExamTakingView({
     currentQ,
     answers,
     timeLeft,
+    questionTimeLeft,
+    perQuestionLimit,
+    preventBacktracking,
     showEndDialog,
     setShowEndDialog,
     submitResult,
@@ -54,6 +57,7 @@ export default function ExamTakingView({
     showCheatWarning,
     setShowCheatWarning,
     cheatWarningMsg,
+    autoSubmitReason,
     questions,
     qLoading,
     isExpired,
@@ -159,6 +163,24 @@ export default function ExamTakingView({
               </div>
             )}
 
+            <div className="bg-rose-50/70 border border-rose-200/70 rounded-2xl p-4 space-y-1.5">
+              <div className="flex items-center gap-2 text-rose-700">
+                <ShieldAlert className="w-4 h-4 shrink-0" />
+                <p className="text-xs font-black">تنبيهات نظام النزاهة</p>
+              </div>
+              <ul className="text-xs font-bold text-rose-900/90 space-y-1 list-disc pr-4 leading-relaxed">
+                <li>يُمنع الخروج من التطبيق أو فتح برامج أو نوافذ أخرى أو تقسيم الشاشة أو تصوير الشاشة أثناء الاختبار.</li>
+                <li>الخروج المتعمد من التطبيق أو تكرار مغادرة شاشة الاختبار يؤدي إلى إنهاء الاختبار وتسليمه تلقائياً.</li>
+                <li>في حال فصل الهاتف فجأة، تُحفظ إجاباتك ويمكنك استكمال الاختبار خلال الوقت المتاح.</li>
+                {perQuestionLimit !== null && (
+                  <li>الحد الزمني لكل سؤال: {perQuestionLimit} ثانية (ينتقل للسؤال التالي تلقائياً عند انتهاء الوقت).</li>
+                )}
+                {preventBacktracking && (
+                  <li>لا يُسمح بالرجوع إلى الأسئلة السابقة بعد الانتقال للسؤال التالي.</li>
+                )}
+              </ul>
+            </div>
+
             <button
               onClick={handleStart}
               disabled={qLoading || (questions.length === 0 && !qLoading) || isExpired || isNotStarted}
@@ -251,6 +273,21 @@ export default function ExamTakingView({
                 </div>
               )}
 
+              {questionTimeLeft !== null && (
+                <div
+                  className={cn(
+                    'flex items-center gap-1.5 px-3 py-2 rounded-2xl font-black text-xs sm:text-sm transition-all border',
+                    questionTimeLeft <= 10
+                      ? 'bg-amber-50 border-amber-300 text-amber-700 animate-pulse'
+                      : 'bg-violet-50 border-violet-200 text-violet-700',
+                  )}
+                  title="الوقت المتبقي لهذا السؤال"
+                >
+                  <Timer className="w-3.5 h-3.5" />
+                  <span className="font-mono">{questionTimeLeft}ث</span>
+                </div>
+              )}
+
               <div className={cn(
                 'flex items-center gap-2 px-4 py-2 rounded-2xl font-black text-sm md:text-base transition-all border',
                 isLowTime
@@ -300,6 +337,8 @@ export default function ExamTakingView({
             totalQuestions={questions.length}
             questions={questions}
             answers={answers}
+            preventBacktracking={preventBacktracking}
+            hasPerQuestionTimer={perQuestionLimit !== null}
             onNavigate={navigateToQ}
             onSubmitClick={() => setShowEndDialog(true)}
           />
@@ -367,6 +406,21 @@ export default function ExamTakingView({
               {pct >= 80 ? '🎉 نتيجة ممتازة! أحسنت صنعاً' : pct >= 60 ? '👍 نتيجة جيدة! استمر في المحاولة' : '💪 لا بأس، حاول مرة أخرى لتحسين نتيجتك'}
             </div>
           </div>
+
+          {/* Auto-submit Security Reason Banner */}
+          {(autoSubmitReason === 'intentional_exit' || autoSubmitReason === 'max_violations') && (
+            <div className="rounded-[24px] p-5 bg-rose-600 text-white flex items-center gap-4 mb-4 shadow-lg shadow-rose-200">
+              <ShieldAlert className="w-7 h-7 shrink-0" />
+              <div className="flex-1">
+                <p className="font-black text-base">تم تسليم الاختبار تلقائياً</p>
+                <p className="text-sm text-white/90 font-bold mt-0.5">
+                  {autoSubmitReason === 'intentional_exit'
+                    ? 'تم رصد مغادرة التطبيق أو التبديل إلى برنامج آخر أثناء الاختبار، لذا تم إغلاق وتسليم إجاباتك فوراً.'
+                    : 'تم تجاوز الحد المسموح لمغادرة شاشة الاختبار، لذا تم إغلاق وتسليم إجاباتك تلقائياً.'}
+                </p>
+              </div>
+            </div>
+          )}
 
           {/* Integrity Report Badge — Only displayed if student committed infractions */}
           {tabSwitchCount > 0 && (() => {

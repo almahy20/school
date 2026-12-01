@@ -88,7 +88,7 @@ export default function TeacherDetailPage() {
       <div className="flex flex-col gap-8 max-w-7xl mx-auto pb-28 md:pb-24 px-4 md:px-0 animate-in fade-in duration-500 text-right">
         
         <QueryStateHandler
-          loading={teacherLoading}
+          loading={teacherLoading && !teacher}
           error={teacherError}
           data={teacher}
           onRetry={refetchTeacher}

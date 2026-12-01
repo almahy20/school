@@ -4,7 +4,7 @@ import { useSessionState } from '@/hooks/useSessionState';
 import {
   BookOpen, Plus, Trash2, Save, FolderOpen, Sparkles, Search,
   ArrowRight, ChevronLeft, ArrowUp, ArrowDown, RotateCcw,
-  CheckCircle2, Wand2, Eraser, MoreVertical, AlertCircle, FileSpreadsheet, Download
+  CheckCircle2, Wand2, Eraser, MoreVertical, AlertCircle, Printer, Download, UserX
 } from 'lucide-react';
 import { CardGradesExportModal } from './CardGradesExportModal';
 import { Button } from '@/components/ui/button';
@@ -17,6 +17,7 @@ import {
   useDeleteExamTemplate,
   useUpsertGrades,
 } from '@/hooks/queries';
+import { useClassAttendance } from '@/hooks/queries/useAttendance';
 import { QueryStateHandler } from '@/components/QueryStateHandler';
 import { cn } from '@/lib/utils';
 import { useAuth } from '@/contexts/AuthContext';
@@ -188,6 +189,21 @@ export default function ClassExamsView({ classId, className }: ClassExamsViewPro
 
   const studentGrades = useMemo(() => studentGradesData || [], [studentGradesData]);
   const [localGrades, setLocalGrades] = useState(studentGrades);
+
+  const selectedExamDate = useMemo(() => {
+    return selectedTemplate?.created_at
+      ? String(selectedTemplate.created_at).slice(0, 10)
+      : new Date().toISOString().slice(0, 10);
+  }, [selectedTemplate]);
+
+  const { data: examDayAttendance = [] } = useClassAttendance(
+    selectedTemplate ? classId : null,
+    selectedExamDate,
+  );
+
+  const absentFromAttendanceSet = useMemo(() => {
+    return new Set(examDayAttendance.filter(a => a.status === 'absent').map(a => a.studentId));
+  }, [examDayAttendance]);
 
   // Sync loaded student grades
   useEffect(() => {
@@ -493,8 +509,8 @@ export default function ClassExamsView({ classId, className }: ClassExamsViewPro
                       variant="outline"
                       className="h-8 px-3 rounded-lg text-xs font-black border-slate-200 text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-200 gap-1.5 transition-all shadow-2xs"
                     >
-                      <FileSpreadsheet className="w-3.5 h-3.5 text-indigo-600" />
-                      <span>تصدير الكشف</span>
+                      <Printer className="w-3.5 h-3.5 text-indigo-600" />
+                      <span>تصدير الكشف (PDF)</span>
                     </Button>
                     <Button
                       onClick={() => enterFolder(folderName)}
@@ -592,8 +608,8 @@ export default function ClassExamsView({ classId, className }: ClassExamsViewPro
             variant="outline"
             className="h-10 px-4 rounded-xl border-slate-200 bg-white hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-200 text-slate-700 font-black text-xs gap-2 shadow-2xs transition-all"
           >
-            <FileSpreadsheet className="w-4 h-4 text-indigo-600" />
-            <span>تصدير الكشف (PDF/Excel)</span>
+            <Printer className="w-4 h-4 text-indigo-600" />
+            <span>تصدير الكشف (PDF)</span>
           </Button>
 
           <Button
@@ -770,14 +786,37 @@ export default function ClassExamsView({ classId, className }: ClassExamsViewPro
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={handleClearAll}
-                className="text-[11px] font-bold text-rose-500 hover:text-rose-700 flex items-center gap-1 shrink-0 px-2 py-1 rounded-lg hover:bg-rose-50 transition-colors"
-              >
-                <Eraser className="w-3 h-3" />
-                مسح الكل
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                {absentFromAttendanceSet.size > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLocalGrades(prev =>
+                        prev.map(g =>
+                          absentFromAttendanceSet.has(g.studentId) && !String(g.score || '').trim()
+                            ? { ...g, score: 'غائب' }
+                            : g,
+                        ),
+                      );
+                      setHasUnsavedChanges(true);
+                      toast({ title: 'تم تعيين الطلاب الغائبين في سجل الحضور كـ "غائب"' });
+                    }}
+                    className="text-[11px] font-bold text-rose-600 bg-rose-50 border border-rose-200 flex items-center gap-1 shrink-0 px-2.5 py-1 rounded-lg hover:bg-rose-100 transition-colors"
+                  >
+                    <UserX className="w-3 h-3" />
+                    تعيين الغائبين ({absentFromAttendanceSet.size})
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={handleClearAll}
+                  className="text-[11px] font-bold text-rose-500 hover:text-rose-700 flex items-center gap-1 shrink-0 px-2 py-1 rounded-lg hover:bg-rose-50 transition-colors"
+                >
+                  <Eraser className="w-3 h-3" />
+                  مسح الكل
+                </button>
+              </div>
             </div>
 
             {/* Grade rows */}
@@ -820,37 +859,69 @@ export default function ClassExamsView({ classId, className }: ClassExamsViewPro
                       <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl bg-slate-100 text-slate-600 text-xs font-black flex items-center justify-center shrink-0 shadow-2xs">
                         {idx + 1}
                       </div>
-                      <span className="font-black text-slate-900 text-sm sm:text-base leading-snug break-words">
-                        {grade.studentName}
-                      </span>
+                      <div className="flex flex-col min-w-0">
+                        <span className="font-black text-slate-900 text-sm sm:text-base leading-snug break-words">
+                          {grade.studentName}
+                        </span>
+                        {absentFromAttendanceSet.has(grade.studentId) && (
+                          <span className="text-[10px] font-black text-rose-600">
+                            غائب في سجل الحضور
+                          </span>
+                        )}
+                      </div>
                     </div>
 
                     {/* Inputs */}
-                    <div className="flex items-center gap-2.5 w-full sm:w-72 sm:justify-end shrink-0 pl-1">
-                      {selectedTemplate.score_type === 'text' ? (
-                        <AutocompleteInput
-                          inputRef={el => (inputRefs.current[idx] = el)}
-                          value={grade.score}
-                          onChange={v => handleGradeChange(grade.studentId, v)}
-                          onKeyDown={e => handleKeyDown(idx, e)}
-                          suggestions={autocompleteSuggestions}
-                          placeholder="ممتاز، جيد جداً..."
-                        />
-                      ) : (
-                        <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
-                          <Input
-                            ref={el => (inputRefs.current[idx] = el)}
-                            type="number"
-                            value={grade.score}
-                            onChange={e => handleGradeChange(grade.studentId, e.target.value)}
-                            onKeyDown={e => handleKeyDown(idx, e)}
-                            placeholder="0"
-                            className="h-11 w-24 sm:w-28 text-center font-black text-base rounded-xl bg-slate-50 border-slate-200 focus:bg-white focus:border-indigo-400 shadow-2xs"
-                          />
-                          <span className="text-xs font-black text-slate-400 shrink-0 min-w-[45px]">
-                            من {selectedTemplate.max_score}
+                    <div className="flex items-center gap-2 w-full sm:w-80 sm:justify-end shrink-0 pl-1">
+                      {grade.score === 'غائب' ? (
+                        <div className="flex items-center gap-2 flex-1 sm:flex-initial justify-end">
+                          <span className="px-3.5 py-2 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-black">
+                            غائب عن الاختبار
                           </span>
+                          <button
+                            type="button"
+                            onClick={() => handleGradeChange(grade.studentId, '')}
+                            className="h-9 px-3 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 text-xs font-bold transition-colors"
+                          >
+                            إلغاء
+                          </button>
                         </div>
+                      ) : (
+                        <>
+                          {selectedTemplate.score_type === 'text' ? (
+                            <AutocompleteInput
+                              inputRef={el => (inputRefs.current[idx] = el)}
+                              value={grade.score}
+                              onChange={v => handleGradeChange(grade.studentId, v)}
+                              onKeyDown={e => handleKeyDown(idx, e)}
+                              suggestions={autocompleteSuggestions}
+                              placeholder="ممتاز، جيد جداً..."
+                            />
+                          ) : (
+                            <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+                              <Input
+                                ref={el => (inputRefs.current[idx] = el)}
+                                type="number"
+                                value={grade.score}
+                                onChange={e => handleGradeChange(grade.studentId, e.target.value)}
+                                onKeyDown={e => handleKeyDown(idx, e)}
+                                placeholder="0"
+                                className="h-11 w-24 sm:w-28 text-center font-black text-base rounded-xl bg-slate-50 border-slate-200 focus:bg-white focus:border-indigo-400 shadow-2xs"
+                              />
+                              <span className="text-xs font-black text-slate-400 shrink-0 min-w-[45px]">
+                                من {selectedTemplate.max_score}
+                              </span>
+                            </div>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleGradeChange(grade.studentId, 'غائب')}
+                            title="تعيين الطالب كغائب عن الاختبار"
+                            className="h-10 px-2.5 rounded-xl border border-rose-200 bg-rose-50/70 hover:bg-rose-100 text-rose-600 text-xs font-black shrink-0 transition-colors"
+                          >
+                            غائب
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>

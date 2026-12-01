@@ -31,7 +31,7 @@ export function QuestionCard({
   isEnglishExam = false,
 }: QuestionCardProps) {
   const isEn = isEnglishExam || isEnglishText(question.question_text);
-  const letters = isEn ? ['A', 'B', 'C', 'D'] : ['أ', 'ب', 'ج', 'د'];
+  const letters = isEn ? ['A', 'B', 'C', 'D', 'E', 'F'] : ['أ', 'ب', 'ج', 'د', 'هـ', 'و'];
   const typeLabel = isEn
     ? (question.question_type === 'true_false' ? 'True / False' : question.question_type === 'multiple_choice' ? 'Multiple Choice' : 'Fill in Blank')
     : (questionTypeLabels[question.question_type] || 'سؤال');
@@ -116,7 +116,7 @@ export function QuestionCard({
 
       {question.question_type === 'multiple_choice' && (
         <div dir={isEn ? 'ltr' : 'rtl'} className="space-y-3.5 pt-2">
-          {safeParseOptions(question.options).map((opt, oi) => {
+          {safeParseOptions(question.options).filter(o => o.trim() !== '').map((opt, oi) => {
             const isSelected = answer === opt;
             return (
               <button

@@ -1,9 +1,10 @@
-import { useQuery, keepPreviousData, useQueryClient } from '@tanstack/react-query';
+import { useQuery, keepPreviousData, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { useMemo } from 'react';
 import { logger } from '@/utils/logger';
 import { isNetworkError } from '@/utils/networkErrors';
+import { DEFAULT_STALE_TIME } from '@/lib/queryClient';
 
 const MONTHS_AR = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 
@@ -270,6 +271,215 @@ export function useParentChildren() {
   });
 }
 
+export async function fetchChildFullDetails({
+  studentId,
+  schoolId,
+  queryClient,
+}: {
+  studentId: string;
+  schoolId?: string | null;
+  queryClient: QueryClient;
+}) {
+  const current_term = getCurrentTerm();
+
+  // Alias for readability
+  const isNetworkOrTimeoutErr = isNetworkError;
+
+  const tryGetCached = (): any | null => {
+    try {
+      const prev = queryClient.getQueryData(['child-full-details', studentId]) as any;
+      return prev || null;
+    } catch { return null; }
+  };
+
+  try {
+    logger.log('[useChildFullDetails] Calling RPC get_child_full_details for student:', studentId);
+    const { data, error } = await (supabase as any).rpc('get_child_full_details', {
+      p_student_id: studentId,
+      p_school_id: schoolId || null,
+    });
+
+    if (error) {
+      logger.warn('[useChildFullDetails] RPC failed, falling back to direct queries:', error);
+      throw error;
+    }
+
+    if (!data) return null;
+
+    const { student, grades, attendance, fees, payments, curriculum, current_term: rpc_term } = data;
+    const term = rpc_term || current_term;
+
+    const avgGrade = calcAvgGrade(grades);
+    const attendanceRate = calcAttendanceRate(attendance);
+    const { totalFeesRemaining, processedFees } = calcFeesRemaining(
+      fees,
+      term,
+      Number(student?.monthly_fee) || 0
+    );
+
+    logger.log('[useChildFullDetails] RPC succeeded for student:', studentId);
+    return {
+      ...student,
+      className: student?.classes?.name,
+      grades: grades || [],
+      attendance: attendance || [],
+      fees: processedFees,
+      payments: payments || [],
+      curriculum: curriculum || [],
+      avgGrade,
+      attendanceRate,
+      feesRemaining: totalFeesRemaining,
+      currentTerm: term,
+      summary: { avgGrade, attendanceRate, feesRemaining: totalFeesRemaining, currentTerm: term },
+    };
+  } catch (rpcError: any) {
+    const rpcWasNetErr = isNetworkOrTimeoutErr(rpcError);
+
+    if (rpcWasNetErr) {
+      const cached = tryGetCached();
+      if (cached && cached.id) {
+        logger.debug('[useChildFullDetails] Network error during RPC — returning STALE CACHED result (no fallback spree).');
+        return cached;
+      }
+    }
+
+    logger.warn('[useChildFullDetails] Falling back to direct table queries...');
+
+    if (rpcWasNetErr && typeof navigator !== 'undefined' && !navigator.onLine) {
+      const cached = tryGetCached();
+      if (cached && cached.id) return cached;
+    }
+
+    let studentQuery = supabase
+      .from('students')
+      .select('*, classes(id, name, curriculum_id)')
+      .eq('id', studentId);
+    if (schoolId) studentQuery = studentQuery.eq('school_id', schoolId);
+
+    let gradesQuery = supabase
+      .from('grades')
+      .select('*, exam_templates(id, title, term, subject, max_score)')
+      .eq('student_id', studentId)
+      .order('created_at', { ascending: true })
+      .limit(500);
+    if (schoolId) gradesQuery = gradesQuery.eq('school_id', schoolId);
+
+    let attendanceQuery = supabase
+      .from('attendance')
+      .select('id, student_id, status, date, school_id, class_id, notes')
+      .eq('student_id', studentId)
+      .order('date', { ascending: false })
+      .limit(365);
+    if (schoolId) attendanceQuery = attendanceQuery.eq('school_id', schoolId);
+
+    let feesQuery = supabase
+      .from('fees')
+      .select('id, student_id, description, amount_due, amount_paid, status, term, created_at')
+      .eq('student_id', studentId)
+      .order('created_at', { ascending: false });
+    if (schoolId) feesQuery = feesQuery.eq('school_id', schoolId);
+
+    const [studentResult, gradesResult, attendanceResult, feesResult, curriculumResult] =
+      await Promise.all([
+        studentQuery.maybeSingle(),
+        gradesQuery,
+        attendanceQuery,
+        feesQuery,
+        (async () => {
+          let studQuery = supabase
+            .from('students')
+            .select('classes!inner(curriculum_id)')
+            .eq('id', studentId);
+          if (schoolId) studQuery = studQuery.eq('school_id', schoolId);
+          const { data: stud } = await studQuery.maybeSingle();
+          const curriculumId = (stud as any)?.classes?.curriculum_id;
+          if (!curriculumId) return { data: [], error: null };
+          return supabase
+            .from('curriculum_subjects')
+            .select('id, curriculum_id, subject_name, description')
+            .eq('curriculum_id', curriculumId)
+            .order('subject_name');
+        })(),
+      ]);
+
+    if (studentResult.error) {
+      logger.error('[useChildFullDetails] Fallback failed at student fetch:', studentResult.error);
+      if (isNetworkOrTimeoutErr(studentResult.error)) {
+        const cached = tryGetCached();
+        if (cached && cached.id) return cached;
+      }
+      throw studentResult.error;
+    }
+
+    const rawStudent = studentResult.data as any;
+    if (!rawStudent) return null;
+
+    const student = {
+      id: rawStudent.id,
+      name: rawStudent.name,
+      class_id: rawStudent.class_id,
+      parent_phone: rawStudent.parent_phone,
+      school_id: rawStudent.school_id,
+      monthly_fee: Number(rawStudent.monthly_fee) || 0,
+      address: rawStudent.address || null,
+      classes: rawStudent.classes,
+    };
+
+    const grades = gradesResult.data || [];
+    const attendance = attendanceResult.data || [];
+    const fees = feesResult.data || [];
+    const curriculum = (curriculumResult as any).data || [];
+
+    const avgGrade = calcAvgGrade(grades);
+    const attendanceRate = calcAttendanceRate(attendance);
+    const { totalFeesRemaining, processedFees } = calcFeesRemaining(
+      fees,
+      current_term,
+      student.monthly_fee
+    );
+
+    const feeIds = fees.map((f: any) => f.id).filter(Boolean);
+    let payments: any[] = [];
+    if (feeIds.length > 0) {
+      try {
+        let pQuery = supabase
+          .from('fee_payments')
+          .select('id, fee_id, amount, payment_date, notes, school_id')
+          .in('fee_id', feeIds)
+          .order('payment_date', { ascending: false });
+        if (schoolId) pQuery = pQuery.eq('school_id', schoolId);
+        const { data: pData } = await pQuery;
+        payments = pData || [];
+      } catch (pErr) {
+        if (!isNetworkOrTimeoutErr(pErr)) {
+          logger.warn('[useChildFullDetails] payments fetch (non-fatal) failed:', pErr);
+        }
+      }
+    }
+
+    logger.log('[useChildFullDetails] Fallback succeeded for student:', studentId);
+    return {
+      ...student,
+      className: student.classes?.name,
+      grades,
+      attendance,
+      fees: processedFees,
+      payments,
+      curriculum,
+      avgGrade,
+      attendanceRate,
+      feesRemaining: totalFeesRemaining,
+      currentTerm: current_term,
+      summary: {
+        avgGrade,
+        attendanceRate,
+        feesRemaining: totalFeesRemaining,
+        currentTerm: current_term,
+      },
+    };
+  }
+}
+
 export function useChildFullDetails(studentId: string | undefined) {
   const { session, user } = useAuth();
   const queryClient = useQueryClient();
@@ -278,209 +488,78 @@ export function useChildFullDetails(studentId: string | undefined) {
     queryKey: ['child-full-details', studentId],
     queryFn: async () => {
       if (!studentId || (!user?.schoolId && !user?.isSuperAdmin)) return null;
-
-      const current_term = getCurrentTerm();
-
-      // Alias for readability
-      const isNetworkOrTimeoutErr = isNetworkError;
-
-      const tryGetCached = (): any | null => {
-        try {
-          const prev = queryClient.getQueryData(['child-full-details', studentId]) as any;
-          return prev || null;
-        } catch { return null; }
-      };
-
-      try {
-        logger.log('[useChildFullDetails] Calling RPC get_child_full_details for student:', studentId);
-        const { data, error } = await (supabase as any).rpc('get_child_full_details', {
-          p_student_id: studentId,
-          p_school_id: user.schoolId || null,
-        });
-
-        if (error) {
-          logger.warn('[useChildFullDetails] RPC failed, falling back to direct queries:', error);
-          throw error;
-        }
-
-        if (!data) return null;
-
-        const { student, grades, attendance, fees, payments, curriculum, current_term: rpc_term } = data;
-        const term = rpc_term || current_term;
-
-        const avgGrade = calcAvgGrade(grades);
-        const attendanceRate = calcAttendanceRate(attendance);
-        const { totalFeesRemaining, processedFees } = calcFeesRemaining(
-          fees,
-          term,
-          Number(student?.monthly_fee) || 0
-        );
-
-        logger.log('[useChildFullDetails] RPC succeeded for student:', studentId);
-        return {
-          ...student,
-          className: student?.classes?.name,
-          grades: grades || [],
-          attendance: attendance || [],
-          fees: processedFees,
-          payments: payments || [],
-          curriculum: curriculum || [],
-          avgGrade,
-          attendanceRate,
-          feesRemaining: totalFeesRemaining,
-          currentTerm: term,
-          summary: { avgGrade, attendanceRate, feesRemaining: totalFeesRemaining, currentTerm: term },
-        };
-      } catch (rpcError: any) {
-        const rpcWasNetErr = isNetworkOrTimeoutErr(rpcError);
-
-        if (rpcWasNetErr) {
-          const cached = tryGetCached();
-          if (cached && cached.id) {
-            logger.debug('[useChildFullDetails] Network error during RPC — returning STALE CACHED result (no fallback spree).');
-            return cached;
-          }
-        }
-
-        logger.warn('[useChildFullDetails] Falling back to direct table queries...');
-
-        if (rpcWasNetErr && typeof navigator !== 'undefined' && !navigator.onLine) {
-          const cached = tryGetCached();
-          if (cached && cached.id) return cached;
-        }
-
-        let studentQuery = supabase
-          .from('students')
-          .select('*, classes(id, name, curriculum_id)')
-          .eq('id', studentId);
-        if (user.schoolId) studentQuery = studentQuery.eq('school_id', user.schoolId);
-
-        let gradesQuery = supabase
-          .from('grades')
-          .select('*, exam_templates(id, title, term, subject, max_score)')
-          .eq('student_id', studentId)
-          .order('created_at', { ascending: true })
-          .limit(500);
-        if (user.schoolId) gradesQuery = gradesQuery.eq('school_id', user.schoolId);
-
-        let attendanceQuery = supabase
-          .from('attendance')
-          .select('id, student_id, status, date, school_id, class_id, notes')
-          .eq('student_id', studentId)
-          .order('date', { ascending: false })
-          .limit(365);
-        if (user.schoolId) attendanceQuery = attendanceQuery.eq('school_id', user.schoolId);
-
-        let feesQuery = supabase
-          .from('fees')
-          .select('id, student_id, description, amount_due, amount_paid, status, term, created_at')
-          .eq('student_id', studentId)
-          .order('created_at', { ascending: false });
-        if (user.schoolId) feesQuery = feesQuery.eq('school_id', user.schoolId);
-
-        const [studentResult, gradesResult, attendanceResult, feesResult, curriculumResult] =
-          await Promise.all([
-            studentQuery.maybeSingle(),
-            gradesQuery,
-            attendanceQuery,
-            feesQuery,
-            (async () => {
-              let studQuery = supabase
-                .from('students')
-                .select('classes!inner(curriculum_id)')
-                .eq('id', studentId);
-              if (user.schoolId) studQuery = studQuery.eq('school_id', user.schoolId);
-              const { data: stud } = await studQuery.maybeSingle();
-              const curriculumId = (stud as any)?.classes?.curriculum_id;
-              if (!curriculumId) return { data: [], error: null };
-              return supabase
-                .from('curriculum_subjects')
-                .select('id, curriculum_id, subject_name, description')
-                .eq('curriculum_id', curriculumId)
-                .order('subject_name');
-            })(),
-          ]);
-
-        if (studentResult.error) {
-          logger.error('[useChildFullDetails] Fallback failed at student fetch:', studentResult.error);
-          if (isNetworkOrTimeoutErr(studentResult.error)) {
-            const cached = tryGetCached();
-            if (cached && cached.id) return cached;
-          }
-          throw studentResult.error;
-        }
-
-        const rawStudent = studentResult.data as any;
-        if (!rawStudent) return null;
-
-        const student = {
-          id: rawStudent.id,
-          name: rawStudent.name,
-          class_id: rawStudent.class_id,
-          parent_phone: rawStudent.parent_phone,
-          school_id: rawStudent.school_id,
-          monthly_fee: Number(rawStudent.monthly_fee) || 0,
-          address: rawStudent.address || null,
-          classes: rawStudent.classes,
-        };
-
-        const grades = gradesResult.data || [];
-        const attendance = attendanceResult.data || [];
-        const fees = feesResult.data || [];
-        const curriculum = (curriculumResult as any).data || [];
-
-        const avgGrade = calcAvgGrade(grades);
-        const attendanceRate = calcAttendanceRate(attendance);
-        const { totalFeesRemaining, processedFees } = calcFeesRemaining(
-          fees,
-          current_term,
-          student.monthly_fee
-        );
-
-        const feeIds = fees.map((f: any) => f.id).filter(Boolean);
-        let payments: any[] = [];
-        if (feeIds.length > 0) {
-          try {
-            let pQuery = supabase
-              .from('fee_payments')
-              .select('id, fee_id, amount, payment_date, notes, school_id')
-              .in('fee_id', feeIds)
-              .order('payment_date', { ascending: false });
-            if (user.schoolId) pQuery = pQuery.eq('school_id', user.schoolId);
-            const { data: pData } = await pQuery;
-            payments = pData || [];
-          } catch (pErr) {
-            if (!isNetworkOrTimeoutErr(pErr)) {
-              logger.warn('[useChildFullDetails] payments fetch (non-fatal) failed:', pErr);
-            }
-          }
-        }
-
-        logger.log('[useChildFullDetails] Fallback succeeded for student:', studentId);
-        return {
-          ...student,
-          className: student.classes?.name,
-          grades,
-          attendance,
-          fees: processedFees,
-          payments,
-          curriculum,
-          avgGrade,
-          attendanceRate,
-          feesRemaining: totalFeesRemaining,
-          currentTerm: current_term,
-          summary: {
-            avgGrade,
-            attendanceRate,
-            feesRemaining: totalFeesRemaining,
-            currentTerm: current_term,
-          },
-        };
-      }
+      return fetchChildFullDetails({ studentId, schoolId: user.schoolId, queryClient });
     },
     enabled: !!(session && studentId && (user?.schoolId || user?.isSuperAdmin)),
-    staleTime: 60 * 1000,
-    placeholderData: keepPreviousData,
+    staleTime: DEFAULT_STALE_TIME,
+    placeholderData: (previousData) => {
+      if (previousData) return previousData;
+      if (!studentId) return undefined;
+
+      // 1. الفحص من الكاش المباشر
+      const cached = queryClient.getQueryData(['child-full-details', studentId]) as any;
+      if (cached) return cached;
+
+      // 2. الجسر اللحظي (Cache Bridging): قراءة الطالب فورياً من قائمة الطلاب المحملة مسبقاً (المصفوفة أو المقسمة لصفحات)
+      const studentsQueries = queryClient.getQueriesData<any>({ queryKey: ['students'] });
+      for (const [, list] of studentsQueries) {
+        const items = Array.isArray(list)
+          ? list
+          : (list && Array.isArray(list.data) ? list.data : null);
+        if (items) {
+          const found = items.find((s: any) => s.id === studentId);
+          if (found) {
+            return {
+              ...found,
+              className: found.classes?.name,
+              grades: [],
+              attendance: [],
+              fees: [],
+              payments: [],
+              curriculum: [],
+              avgGrade: 0,
+              attendanceRate: 0,
+              feesRemaining: Number(found.monthly_fee) || 0,
+              currentTerm: getCurrentTerm(),
+              summary: { avgGrade: 0, attendanceRate: 0, feesRemaining: Number(found.monthly_fee) || 0, currentTerm: getCurrentTerm() },
+              _isPlaceholder: true,
+            };
+          }
+        }
+      }
+
+      // 3. الجسر اللحظي لأولياء الأمور من كاش parent-children
+      const parentQueries = queryClient.getQueriesData<any[]>({ queryKey: ['parent-children'] });
+      for (const [, list] of parentQueries) {
+        if (Array.isArray(list)) {
+          const found = list.find((s: any) => s.id === studentId);
+          if (found) {
+            return {
+              ...found,
+              className: found.className || found.classes?.name,
+              grades: [],
+              attendance: [],
+              fees: [],
+              payments: [],
+              curriculum: [],
+              avgGrade: found.avgGrade || 0,
+              attendanceRate: found.attendanceRate || 0,
+              feesRemaining: Number(found.feesRemaining ?? found.monthly_fee) || 0,
+              currentTerm: getCurrentTerm(),
+              summary: {
+                avgGrade: found.avgGrade || 0,
+                attendanceRate: found.attendanceRate || 0,
+                feesRemaining: Number(found.feesRemaining ?? found.monthly_fee) || 0,
+                currentTerm: getCurrentTerm(),
+              },
+              _isPlaceholder: true,
+            };
+          }
+        }
+      }
+
+      return undefined;
+    },
     refetchOnWindowFocus: false,
     retry: (failureCount, error: any) => {
       if (error?.code === 'PGRST202' || (error?.status >= 400 && error?.status < 500)) {

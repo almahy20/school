@@ -12,7 +12,14 @@ import {
   AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
-import type { LocalQuestion } from './types';
+import {
+  MIN_MCQ_OPTIONS,
+  MAX_MCQ_OPTIONS,
+  OPTION_LETTERS_EN,
+  getOptionLetters,
+  getOptionLetter,
+  type LocalQuestion,
+} from './types';
 
 interface QuestionBuilderStepProps {
   questions: LocalQuestion[];
@@ -162,8 +169,8 @@ export function isOptionSelectedAsCorrect(
   // 4. مطابقة إذا كانت الإجابة الصحيحة مخزنة كفهرس (0, 1, 2, 3 أو 1, 2, 3, 4)
   if (c === String(oi) || c === String(oi + 1)) return true;
 
-  // 5. مطابقة إذا كانت الإجابة الصحيحة مخزنة كحرف (أ، ب، ج، د أو A, B, C, D)
-  if (c === letters[oi] || c.toLowerCase() === ['a', 'b', 'c', 'd'][oi]) return true;
+  // 5. مطابقة إذا كانت الإجابة الصحيحة مخزنة كحرف (أ، ب، ج، د... أو A, B, C, D...)
+  if (c === letters[oi] || c.toLowerCase() === OPTION_LETTERS_EN[oi]?.toLowerCase()) return true;
 
   // 6. في حال كانت الإجابة مقسمة بـ /
   if (c.includes('/') || c.includes('،') || c.includes(',')) {
@@ -190,7 +197,28 @@ export function QuestionEditor({
   onDelete: () => void;
 }) {
   const isEn = examLanguage === 'en' || isEnglishText(question.question_text);
-  const letters = isEn ? ['A', 'B', 'C', 'D'] : ['أ', 'ب', 'ج', 'د'];
+  const letters = getOptionLetters(isEn);
+
+  const handleRemoveOption = (oi: number) => {
+    if (question.options.length <= MIN_MCQ_OPTIONS) return;
+    const removedOpt = question.options[oi];
+    const wasCorrect = isOptionSelectedAsCorrect(question.correct_answer, removedOpt, oi, letters);
+    let newCorrect = wasCorrect ? '' : question.correct_answer;
+
+    if (!wasCorrect && question.correct_answer) {
+      const matchedIdx = question.options.findIndex((o, idx) =>
+        idx !== oi && isOptionSelectedAsCorrect(question.correct_answer, o, idx, letters)
+      );
+      if (matchedIdx !== -1 && question.options[matchedIdx].trim()) {
+        newCorrect = question.options[matchedIdx].trim();
+      }
+    }
+
+    onChange({
+      options: question.options.filter((_, idx) => idx !== oi),
+      correct_answer: newCorrect,
+    });
+  };
 
   const TYPES: { value: QuestionType; label: string }[] = [
     { value: 'true_false',      label: isEn ? 'True / False' : 'صح / غلط' },
@@ -322,15 +350,25 @@ export function QuestionEditor({
 
       {question.question_type === 'multiple_choice' && (
         <div className="space-y-3">
-          <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
-            {isEn ? 'Options (A, B, C, D) *' : 'الخيارات (أ، ب، ج، د) *'}
-          </label>
+          <div className="flex items-center justify-between gap-2">
+            <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest">
+              {isEn ? 'Options (At least 2) *' : 'الخيارات (خياران على الأقل) *'}
+            </label>
+            <span className="text-[10px] font-bold text-slate-400">
+              {isEn
+                ? `${question.options.filter(o => o.trim()).length} filled`
+                : `${question.options.filter(o => o.trim()).length} خيارات مكتوبة`}
+            </span>
+          </div>
           {question.options.map((opt, oi) => {
             const isCorrect = isOptionSelectedAsCorrect(question.correct_answer, opt, oi, letters);
+            const letter = getOptionLetter(oi, isEn);
+            const isOptionalSlot = oi >= MIN_MCQ_OPTIONS;
             return (
               <div key={oi} dir={isEn ? 'ltr' : 'rtl'} className="flex items-center gap-2">
                 <button
                   type="button"
+                  disabled={!opt.trim()}
                   onClick={() => {
                     const cleanOpt = opt.trim();
                     if (cleanOpt) {
@@ -340,14 +378,14 @@ export function QuestionEditor({
                     }
                   }}
                   className={cn(
-                    'w-8 h-8 rounded-xl flex items-center justify-center text-xs font-black shrink-0 border-2 transition-all',
+                    'w-8 h-8 rounded-xl flex items-center justify-center text-xs font-black shrink-0 border-2 transition-all disabled:opacity-40 disabled:cursor-not-allowed',
                     isCorrect
                       ? 'bg-emerald-500 border-emerald-500 text-white shadow-xs'
                       : 'bg-slate-50 border-slate-100 text-slate-400 hover:border-violet-300'
                   )}
                   title={isEn ? 'Click to mark as correct answer' : 'اضغط لتحديد كإجابة صحيحة'}
                 >
-                  {letters[oi]}
+                  {letter}
                 </button>
                 <Input
                   dir={isEn ? 'ltr' : 'rtl'}
@@ -360,7 +398,11 @@ export function QuestionEditor({
                     const newCorrect = isThisCorrect ? e.target.value.trim() : question.correct_answer;
                     onChange({ options: newOpts, correct_answer: newCorrect });
                   }}
-                  placeholder={isEn ? `Option ${letters[oi]}` : `الخيار ${letters[oi]}`}
+                  placeholder={
+                    isEn
+                      ? `Option ${letter}${isOptionalSlot ? ' (Optional)' : ' *'}`
+                      : `الخيار ${letter}${isOptionalSlot ? ' (اختياري)' : ' *'}`
+                  }
                   maxLength={200}
                   className={cn(
                     "h-9 rounded-2xl text-sm flex-1 font-bold",
@@ -368,14 +410,36 @@ export function QuestionEditor({
                     isEn ? "text-left" : "text-right"
                   )}
                 />
+                {question.options.length > MIN_MCQ_OPTIONS && (
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveOption(oi)}
+                    className="w-8 h-8 rounded-xl flex items-center justify-center text-slate-300 hover:text-rose-500 hover:bg-rose-50 transition-colors shrink-0"
+                    title={isEn ? 'Remove option' : 'حذف الخيار'}
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
               </div>
             );
           })}
-          {!question.correct_answer && (
-            <p className="text-[10px] text-violet-500 font-bold">
-              {isEn ? 'Click the option letter to mark it as the correct answer' : 'اضغط على حرف الخيار لتحديده كإجابة صحيحة'}
-            </p>
-          )}
+          <div className="flex items-center justify-between gap-2 pt-1">
+            {!question.correct_answer ? (
+              <p className="text-[10px] text-violet-500 font-bold">
+                {isEn ? 'Click the option letter to mark it as the correct answer' : 'اضغط على حرف الخيار لتحديده كإجابة صحيحة'}
+              </p>
+            ) : <span />}
+            {question.options.length < MAX_MCQ_OPTIONS && (
+              <button
+                type="button"
+                onClick={() => onChange({ options: [...question.options, ''] })}
+                className="inline-flex items-center gap-1.5 text-xs font-black text-violet-600 hover:text-violet-700 hover:bg-violet-50 px-3 py-1.5 rounded-xl transition-colors"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                {isEn ? 'Add option' : 'إضافة خيار'}
+              </button>
+            )}
+          </div>
         </div>
       )}
 

@@ -80,7 +80,7 @@ export default function ParentChildDetailPage() {
   return (
     <div className="max-w-6xl mx-auto space-y-6 md:space-y-10 animate-in fade-in slide-in-from-bottom-4 duration-700 pb-28 md:pb-20 px-4 md:px-0" dir="rtl">
         <QueryStateHandler
-          loading={isLoading}
+          loading={isLoading && !child}
           error={error}
           data={child}
           onRetry={refetch}

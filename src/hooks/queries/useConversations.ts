@@ -99,7 +99,6 @@ export function useAdminConversations(status: string = 'all', search: string = '
     staleTime: 5 * 1000,
     refetchInterval: 15000, // ???? ???? ???? ?????? ????????? ????? Realtime ????
     refetchOnWindowFocus: true,
-    gcTime: 5 * 60 * 1000,
     placeholderData: (prev: any) => prev,
   });
 }
@@ -147,7 +146,6 @@ export function useConversation(conversationId: string | null | undefined) {
     },
     enabled: !!(session && conversationId),
     staleTime: 30 * 1000,
-    gcTime: 5 * 60 * 1000,
     placeholderData: (prev: any) => prev,
   });
 }
@@ -184,7 +182,6 @@ export function useParentConversations() {
     refetchInterval: 15000, // ???? ???? ???? ?????? ????????? ????? Realtime ????
     refetchOnWindowFocus: true,
     placeholderData: (prev: any) => prev,
-    gcTime: 5 * 60 * 1000,
   });
 }
 
@@ -278,7 +275,6 @@ export function useConversationMessages(conversationId: string | null) {
     staleTime: 0, // داخل الشات: البيانات تعتبر فورية ويتم جلبها فوراً
     refetchInterval: 2500, // استطلاع دوري فائق السرعة كل 2.5 ثانية كشبكة أمان
     refetchOnWindowFocus: true,
-    gcTime: 5 * 60 * 1000,
   });
 
   // دمج كل الصفحات في array واحد مرتب تصاعدياً

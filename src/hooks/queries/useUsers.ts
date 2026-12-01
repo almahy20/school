@@ -69,7 +69,6 @@ export function useAllUsers() {
     enabled: !!session && (user?.role === 'admin' || user?.isSuperAdmin === true),
     placeholderData: keepPreviousData,
     staleTime: 5 * 60 * 1000,
-    gcTime: 15 * 60 * 1000,
   });
 }
 

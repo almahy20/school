@@ -11,6 +11,7 @@ import {
 } from "@tanstack/react-query";
 import { PersistQueryClientProvider } from "@tanstack/react-query-persist-client";
 import { createSyncStoragePersister } from "@tanstack/query-sync-storage-persister";
+import { persistOptions, PERSISTENT_GC_TIME, queryClient as appQueryClient } from "@/lib/queryClient";
 
 function createClient() {
   return new QueryClient({
@@ -228,5 +229,27 @@ describe("React Query resume & persistence behavior", () => {
       timeout: 2000,
     });
     client.clear();
+  });
+
+  it("uses dehydrateOptions.shouldDehydrateQuery with 1-year gcTime and skips placeholder stubs", () => {
+    expect(appQueryClient.getDefaultOptions().queries?.gcTime).toBe(PERSISTENT_GC_TIME);
+    expect(PERSISTENT_GC_TIME).toBe(1000 * 60 * 60 * 24 * 365);
+
+    const shouldDehydrate = persistOptions.dehydrateOptions?.shouldDehydrateQuery;
+    expect(typeof shouldDehydrate).toBe("function");
+
+    expect(
+      shouldDehydrate?.({
+        queryKey: ["students", "list"],
+        state: { status: "success", data: [{ id: "1" }] },
+      }),
+    ).toBe(true);
+
+    expect(
+      shouldDehydrate?.({
+        queryKey: ["child-full-details", "st-1"],
+        state: { status: "success", data: { id: "st-1", _isPlaceholder: true } },
+      }),
+    ).toBe(false);
   });
 });

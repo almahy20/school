@@ -34,7 +34,6 @@ export function useProfiles(search = '', page = 1, pageSize = 20) {
     },
     enabled: !!(session && user?.schoolId),
     staleTime: 15 * 1000,
-    gcTime: 30 * 60 * 1000,
     placeholderData: keepPreviousData,
   });
 }

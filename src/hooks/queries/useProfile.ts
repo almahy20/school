@@ -39,7 +39,6 @@ export function useProfile() {
     // ✅ لا نشترط session — يبدأ null حتى بعد تحميل user من cache. user?.id يكفي.
     enabled: !!user?.id,
     staleTime: 30 * 60 * 1000,
-    gcTime: 30 * 60 * 1000,
     refetchInterval: false,
     retry: 2,
     retryDelay: (attemptIndex) => Math.min(500 * 2 ** attemptIndex, 5000),
@@ -124,7 +123,6 @@ export function useProfileById(profileId: string | null | undefined) {
     },
     enabled: !!profileId,
     staleTime: 30 * 60 * 1000,
-    gcTime: 60 * 60 * 1000,
     refetchOnMount: false,
     refetchInterval: false,
     retry: 1,
@@ -168,7 +166,6 @@ export function useProfilesByIds(profileIds: string[] | null | undefined) {
     },
     enabled: !!profileIds && profileIds.length > 0,
     staleTime: 30 * 60 * 1000,
-    gcTime: 60 * 60 * 1000,
     refetchOnMount: false,
     refetchInterval: false,
     retry: 1,

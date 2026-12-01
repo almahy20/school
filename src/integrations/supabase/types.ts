@@ -485,6 +485,8 @@ export type Database = {
           id: string
           instructions: string | null
           language: string | null
+          prevent_backtracking: boolean
+          question_time_limit_seconds: number | null
           school_id: string
           status: string
           subject: string
@@ -501,6 +503,8 @@ export type Database = {
           id?: string
           instructions?: string | null
           language?: string | null
+          prevent_backtracking?: boolean
+          question_time_limit_seconds?: number | null
           school_id: string
           status?: string
           subject: string
@@ -517,6 +521,8 @@ export type Database = {
           id?: string
           instructions?: string | null
           language?: string | null
+          prevent_backtracking?: boolean
+          question_time_limit_seconds?: number | null
           school_id?: string
           status?: string
           subject?: string

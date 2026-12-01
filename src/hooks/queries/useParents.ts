@@ -45,6 +45,121 @@ async function invokeAdminUsers(body: object) {
   });
 }
 
+export async function fetchAllParents(schoolId?: string | null): Promise<Parent[]> {
+  if (!schoolId) return [];
+
+  // ✅ Parallelized Execution: Run ALL queries concurrently in ONE roundtrip (Zero Waterfall)
+  const [userRolesRes, classesRes, linksRes, studentsRes, profilesRes] = await Promise.all([
+    supabase
+      .from('user_roles')
+      .select('user_id, id, approval_status, role, school_id')
+      .eq('role', 'parent')
+      .or(`school_id.eq.${schoolId},school_id.is.null`),
+    supabase.from('classes').select('id, name').eq('school_id', schoolId).limit(200),
+    supabase
+      .from('student_parents')
+      .select('parent_id, student_id, students(id, name, class_id)')
+      .eq('school_id', schoolId),
+    supabase
+      .from('students')
+      .select('id, name, class_id, parent_phone')
+      .eq('school_id', schoolId)
+      .not('parent_phone', 'is', null)
+      .limit(2000),
+    supabase
+      .from('profiles')
+      .select('id, full_name, phone, email, school_id, created_at, last_seen')
+      .or(`school_id.eq.${schoolId},school_id.is.null`)
+      .order('full_name'),
+  ]);
+
+  if (userRolesRes.error) throw userRolesRes.error;
+  if (profilesRes.error) throw profilesRes.error;
+  const userRoles = userRolesRes.data || [];
+  const profilesRaw = profilesRes.data || [];
+  if (userRoles.length === 0 || profilesRaw.length === 0) return [];
+
+  const userRolesMap = new Map<string, any>();
+  userRoles.forEach(ur => userRolesMap.set(ur.user_id, ur));
+
+  const classMap = new Map<string, string>();
+  (classesRes.data || []).forEach((c: any) => classMap.set(c.id, c.name));
+
+  const links = linksRes.data || [];
+  const studentsByPhone = studentsRes.data || [];
+
+  // Group links by parent_id for O(1) lookup
+  const linksByParent = new Map<string, any[]>();
+  links.forEach((l: any) => {
+    if (!linksByParent.has(l.parent_id)) linksByParent.set(l.parent_id, []);
+    linksByParent.get(l.parent_id)!.push(l);
+  });
+
+  // Group students by normalized phone (last 10 digits) for O(1) lookup
+  const studentsByPhoneMap = new Map<string, any[]>();
+  studentsByPhone.forEach((s: any) => {
+    const raw = s.parent_phone?.trim();
+    if (raw) {
+      const digits = raw.replace(/\D/g, '');
+      const key = digits.length >= 10 ? digits.slice(-10) : digits;
+      if (key) {
+        if (!studentsByPhoneMap.has(key)) studentsByPhoneMap.set(key, []);
+        studentsByPhoneMap.get(key)!.push(s);
+      }
+    }
+  });
+
+  const data = (profilesRaw as any[]).map((profile) => {
+    const roleRecord = userRolesMap.get(profile.id);
+    const parentLinks = linksByParent.get(profile.id) || [];
+    const linkedStudents = parentLinks.map((l: any) => l.students).filter(Boolean);
+
+    const profileDigits = profile.phone ? profile.phone.replace(/\D/g, '') : '';
+    const lookupKey = profileDigits.length >= 10 ? profileDigits.slice(-10) : profileDigits;
+    const phoneStudents = lookupKey ? (studentsByPhoneMap.get(lookupKey) || []) : [];
+
+    // Combine & deduplicate
+    const studentMap = new Map<string, any>();
+    linkedStudents.forEach((s: any) => studentMap.set(s.id, s));
+    phoneStudents.forEach((s: any) => studentMap.set(s.id, s));
+
+    return {
+      ...profile,
+      approval_status: roleRecord?.approval_status || 'approved',
+      user_role_id: roleRecord?.id,
+      children: Array.from(studentMap.values()).map((s: any) => ({
+        id: s.id,
+        name: s.name,
+        class_name: classMap.get(s.class_id) || 'بدون فصل',
+      })),
+    };
+  }) as Parent[];
+
+  // Auto-heal missing links in background
+  try {
+    const missingLinks: any[] = [];
+    data.forEach((p) => {
+      const parentLinks = linksByParent.get(p.id) || [];
+      const existingStudentIds = new Set(parentLinks.map((l: any) => l.student_id));
+      (p.children || []).forEach((c) => {
+        if (!existingStudentIds.has(c.id)) {
+          missingLinks.push({
+            school_id: schoolId,
+            student_id: c.id,
+            parent_id: p.id,
+          });
+        }
+      });
+    });
+
+    if (missingLinks.length > 0) {
+      supabase.from('student_parents').upsert(missingLinks, { onConflict: 'student_id,parent_id' }).then();
+    }
+  } catch { /* ignore background heal errors */ }
+
+  return data;
+}
+
 // ─── useAllParents Hook (Parallelized cached fetch for the school) ──────────
 export function useAllParents() {
   const { user, session } = useAuth();
@@ -52,124 +167,10 @@ export function useAllParents() {
 
   return useQuery({
     queryKey: ['parents', 'all', schoolId],
-    queryFn: async (): Promise<Parent[]> => {
-      if (!schoolId) return [];
-
-      // ✅ Parallelized Execution: Run ALL queries concurrently in ONE roundtrip (Zero Waterfall)
-      const [userRolesRes, classesRes, linksRes, studentsRes, profilesRes] = await Promise.all([
-        supabase
-          .from('user_roles')
-          .select('user_id, id, approval_status, role, school_id')
-          .eq('role', 'parent')
-          .or(`school_id.eq.${schoolId},school_id.is.null`),
-        supabase.from('classes').select('id, name').eq('school_id', schoolId).limit(200),
-        supabase
-          .from('student_parents')
-          .select('parent_id, student_id, students(id, name, class_id)')
-          .eq('school_id', schoolId),
-        supabase
-          .from('students')
-          .select('id, name, class_id, parent_phone')
-          .eq('school_id', schoolId)
-          .not('parent_phone', 'is', null)
-          .limit(2000),
-        supabase
-          .from('profiles')
-          .select('id, full_name, phone, email, school_id, created_at, last_seen')
-          .or(`school_id.eq.${schoolId},school_id.is.null`)
-          .order('full_name'),
-      ]);
-
-      if (userRolesRes.error) throw userRolesRes.error;
-      if (profilesRes.error) throw profilesRes.error;
-      const userRoles = userRolesRes.data || [];
-      const profilesRaw = profilesRes.data || [];
-      if (userRoles.length === 0 || profilesRaw.length === 0) return [];
-
-      const userRolesMap = new Map<string, any>();
-      userRoles.forEach(ur => userRolesMap.set(ur.user_id, ur));
-
-      const classMap = new Map<string, string>();
-      (classesRes.data || []).forEach((c: any) => classMap.set(c.id, c.name));
-
-      const links = linksRes.data || [];
-      const studentsByPhone = studentsRes.data || [];
-
-      // Group links by parent_id for O(1) lookup
-      const linksByParent = new Map<string, any[]>();
-      links.forEach((l: any) => {
-        if (!linksByParent.has(l.parent_id)) linksByParent.set(l.parent_id, []);
-        linksByParent.get(l.parent_id)!.push(l);
-      });
-
-      // Group students by normalized phone (last 10 digits) for O(1) lookup
-      const studentsByPhoneMap = new Map<string, any[]>();
-      studentsByPhone.forEach((s: any) => {
-        const raw = s.parent_phone?.trim();
-        if (raw) {
-          const digits = raw.replace(/\D/g, '');
-          const key = digits.length >= 10 ? digits.slice(-10) : digits;
-          if (key) {
-            if (!studentsByPhoneMap.has(key)) studentsByPhoneMap.set(key, []);
-            studentsByPhoneMap.get(key)!.push(s);
-          }
-        }
-      });
-
-      const data = (profilesRaw as any[]).map((profile) => {
-        const roleRecord = userRolesMap.get(profile.id);
-        const parentLinks = linksByParent.get(profile.id) || [];
-        const linkedStudents = parentLinks.map((l: any) => l.students).filter(Boolean);
-        
-        const profileDigits = profile.phone ? profile.phone.replace(/\D/g, '') : '';
-        const lookupKey = profileDigits.length >= 10 ? profileDigits.slice(-10) : profileDigits;
-        const phoneStudents = lookupKey ? (studentsByPhoneMap.get(lookupKey) || []) : [];
-
-        // Combine & deduplicate
-        const studentMap = new Map<string, any>();
-        linkedStudents.forEach((s: any) => studentMap.set(s.id, s));
-        phoneStudents.forEach((s: any) => studentMap.set(s.id, s));
-
-        return {
-          ...profile,
-          approval_status: roleRecord?.approval_status || 'approved',
-          user_role_id: roleRecord?.id,
-          children: Array.from(studentMap.values()).map((s: any) => ({
-            id: s.id,
-            name: s.name,
-            class_name: classMap.get(s.class_id) || 'بدون فصل',
-          })),
-        };
-      }) as Parent[];
-
-      // Auto-heal missing links in background
-      try {
-        const missingLinks: any[] = [];
-        data.forEach((p) => {
-          const parentLinks = linksByParent.get(p.id) || [];
-          const existingStudentIds = new Set(parentLinks.map((l: any) => l.student_id));
-          (p.children || []).forEach((c) => {
-            if (!existingStudentIds.has(c.id)) {
-              missingLinks.push({
-                school_id: schoolId,
-                student_id: c.id,
-                parent_id: p.id,
-              });
-            }
-          });
-        });
-
-        if (missingLinks.length > 0) {
-          supabase.from('student_parents').upsert(missingLinks, { onConflict: 'student_id,parent_id' }).then();
-        }
-      } catch { /* ignore background heal errors */ }
-
-      return data;
-    },
+    queryFn: () => fetchAllParents(schoolId),
     enabled: !!(session && schoolId),
     placeholderData: keepPreviousData,
-    staleTime: 60 * 1000,
-    gcTime: 60 * 60 * 1000,
+    staleTime: 3 * 60 * 1000,
     refetchOnWindowFocus: false,
     retry: 1,
   });

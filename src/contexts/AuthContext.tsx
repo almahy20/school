@@ -2,7 +2,7 @@ import React, { createContext, useContext, useEffect, useState, useRef, ReactNod
 import { supabase } from '@/integrations/supabase/client';
 import { AppUser, AppRole } from '@/types/auth';
 import { User as SupabaseUser, Session } from '@supabase/supabase-js';
-import { queryClient, clearAllCache, clearDataCacheOnly } from '@/lib/queryClient';
+import { queryClient, clearAllCache, clearDataCacheOnly, DEFAULT_STALE_TIME } from '@/lib/queryClient';
 import { getCachedUser, setCachedUser } from '@/lib/userCache';
 import { realtimeEngine } from '@/lib/RealtimeEngine';
 import { logger } from '@/utils/logger';
@@ -206,14 +206,91 @@ async function getAppUserData(supaUser: SupabaseUser): Promise<AppUser | null> {
   }
 }
 
-async function prefetchCommonQueries(_appUser: AppUser) {
-  // Profiles are fetched on-demand in AdminConversationsPage when targetType is 'all'
+let prefetchedForUserKey: string | null = null;
+let prefetchTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * التحميل الاستباقي الصامت للقوائم النصية الأساسية بعد استقرار الواجهة الرئيسية.
+ * يعتمد على staleTime (5 دقائق) حتى لا يُرسل أي طلب شبكة إضافي إذا كانت البيانات محدثة في الكاش.
+ */
+async function prefetchCommonQueries(appUser: AppUser) {
+  if (!appUser?.id || (!appUser.schoolId && !appUser.isSuperAdmin)) return;
+  if (appUser.role === 'parent') return;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+  const userKey = `${appUser.id}:${appUser.role}:${appUser.schoolId || ''}`;
+  if (prefetchedForUserKey === userKey) return;
+  prefetchedForUserKey = userKey;
+
+  if (prefetchTimer) {
+    clearTimeout(prefetchTimer);
+    prefetchTimer = null;
+  }
+
+  prefetchTimer = setTimeout(async () => {
+    prefetchTimer = null;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+    try {
+      const [{ fetchAllClasses }, { fetchAllStudents }] = await Promise.all([
+        import('@/hooks/queries/useClasses'),
+        import('@/hooks/queries/useStudents'),
+      ]);
+
+      const tasks: Promise<unknown>[] = [
+        queryClient.prefetchQuery({
+          queryKey: ['classes', 'all', appUser.schoolId, appUser.isSuperAdmin, appUser.role, appUser.id],
+          queryFn: () => fetchAllClasses(appUser),
+          staleTime: DEFAULT_STALE_TIME,
+        }),
+        queryClient.prefetchQuery({
+          queryKey: ['students', 'all', appUser.schoolId, appUser.role, appUser.id],
+          queryFn: () => fetchAllStudents(appUser),
+          staleTime: DEFAULT_STALE_TIME,
+        }),
+      ];
+
+      if (appUser.role === 'admin' || appUser.isSuperAdmin) {
+        const [{ fetchAllTeachers }, { fetchAllParents }] = await Promise.all([
+          import('@/hooks/queries/useTeachers'),
+          import('@/hooks/queries/useParents'),
+        ]);
+
+        tasks.push(
+          queryClient.prefetchQuery({
+            queryKey: ['teachers', 'all', appUser.schoolId, appUser.isSuperAdmin],
+            queryFn: () => fetchAllTeachers(appUser),
+            staleTime: DEFAULT_STALE_TIME,
+          })
+        );
+
+        if (appUser.schoolId) {
+          tasks.push(
+            queryClient.prefetchQuery({
+              queryKey: ['parents', 'all', appUser.schoolId],
+              queryFn: () => fetchAllParents(appUser.schoolId),
+              staleTime: DEFAULT_STALE_TIME,
+            })
+          );
+        }
+      }
+
+      await Promise.allSettled(tasks);
+    } catch {
+      // Background prefetch should never surface errors to the user
+    }
+  }, 1200);
 }
 
 async function performSignOut(
   setUser: (u: AppUser | null) => void,
   setSession: (s: Session | null) => void,
 ) {
+  if (prefetchTimer) {
+    clearTimeout(prefetchTimer);
+    prefetchTimer = null;
+  }
+  prefetchedForUserKey = null;
   try { queryClient.cancelQueries(); } catch (_e) { /* ignore */ }
   try { realtimeEngine.unsubscribeAll(); } catch (_e) { /* ignore */ }
   await clearAllCache();
@@ -286,8 +363,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const isSigningOutRef = useRef(false);
   const loadingUserIdRef = useRef<string | null>(null);
-  const activeUserIdRef = useRef<string | null>(null);
-  const activeSchoolIdRef = useRef<string | null>(null);
+  const activeUserIdRef = useRef<string | null>(getCachedUser()?.id || getPersistedSession()?.user?.id || null);
+  const activeSchoolIdRef = useRef<string | null>(getCachedUser()?.schoolId || null);
 
   // ── Token refresh throttling & backoff ───────────────────────────────────
   // Prevents spam of /auth/v1/token (refresh_token) during network errors/CORS/504
@@ -523,18 +600,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         if (event === 'INITIAL_SESSION') {
           if (eventSession) {
+            const identityChanged = Boolean(activeUserIdRef.current && activeUserIdRef.current !== eventSession.user.id);
             applySession(eventSession);
             setIsLoading(false);
-            // ✅ إلغاء أي استعلامات قديمة وإعادة جلب البيانات بالتوكن المستعاد
-            queryClient.cancelQueries().then(() => {
+            // ✅ لا نُبطل الكاش المستعاد من IndexedDB إلا إذا تغيرت هوية المستخدم فعلاً
+            if (identityChanged) {
               queryClient.invalidateQueries({ refetchType: 'active' });
-            });
+            }
           } else {
             silentRefresh().then((success) => {
               if (!success) {
-                setUser(null);
-                setCachedUser(null);
-                setSession(null);
+                // ✅ Offline-First Resilience: إذا كان هناك كاش محلي أو انقطع الاتصال، لا نصفر المستخدم ولا نطرده
+                const cached = getCachedUser();
+                const persisted = getPersistedSession();
+                const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+                if (!cached && !persisted && !isOffline) {
+                  setUser(null);
+                  setCachedUser(null);
+                  setSession(null);
+                }
               }
               setIsLoading(false);
             });
@@ -622,7 +706,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       supabase.auth.getSession().then(({ data: { session: current } }) => {
         if (current) {
           const expiresAt = current.expires_at ?? 0;
-          if (expiresAt - Math.floor(Date.now() / 1000) < 3 * 60) silentRefresh();
+          if (expiresAt - Math.floor(Date.now() / 1000) < 15 * 60) silentRefresh();
         } else {
           silentRefresh();
         }
@@ -635,7 +719,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       supabase.auth.getSession().then(({ data: { session: current } }) => {
         if (!current) { silentRefresh(); return; }
         const expiresAt = current.expires_at ?? 0;
-        if (expiresAt - Math.floor(Date.now() / 1000) < 3 * 60) silentRefresh();
+        if (expiresAt - Math.floor(Date.now() / 1000) < 15 * 60) silentRefresh();
       }).catch(() => { /* ignore */ });
     }, 4 * 60 * 1000);
 

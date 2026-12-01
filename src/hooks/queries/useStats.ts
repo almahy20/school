@@ -39,6 +39,8 @@ export function useAdminDashboardSummary() {
       };
 
       if (!user?.schoolId || !user?.id) {
+        const cached = queryClient.getQueryData<{ stats: DashboardStats; activities: DashboardActivity[] }>(queryKey);
+        if (cached) return cached;
         return { stats: emptyStats, activities: [] };
       }
 
@@ -57,6 +59,13 @@ export function useAdminDashboardSummary() {
       const finalStats = statsRes || await fetchStatsFallback(user);
       const finalActivities = (activitiesRes || []) as DashboardActivity[];
 
+      // حماية البيانات: لا نسحق كاش حقيقي بأصفار فارغة عند حدوث بطء أو خطأ شبكة
+      const existing = queryClient.getQueryData<{ stats: DashboardStats; activities: DashboardActivity[] }>(queryKey);
+      const isResultEmpty = !finalStats || (finalStats.students === 0 && finalStats.teachers === 0 && finalStats.classes === 0);
+      if (isResultEmpty && existing?.stats && (existing.stats.students > 0 || existing.stats.teachers > 0)) {
+        return existing;
+      }
+
       queryClient.setQueryData(['admin-stats', user.schoolId, user.isSuperAdmin], finalStats);
       queryClient.setQueryData(['admin-activities', user.schoolId, user.id], finalActivities);
 
@@ -67,7 +76,7 @@ export function useAdminDashboardSummary() {
     },
     enabled: !!(session && user?.schoolId && user?.id && (user?.role === 'admin' || user?.isSuperAdmin)),
     staleTime: 5 * 60 * 1000,
-    gcTime: 24 * 60 * 60 * 1000,
+    gcTime: 1000 * 60 * 60 * 24 * 365, // سنة كاملة للحفاظ على الكاش في الذاكرة (Offline-First)
     placeholderData: (previousData) => {
       if (previousData) return previousData;
       const cached = queryClient.getQueryData<{ stats: DashboardStats; activities: DashboardActivity[] }>(queryKey);
@@ -94,7 +103,11 @@ export function useAdminStats() {
         totalDue: 0, totalPaid: 0, attendanceRate: 0, presentToday: 0, absentToday: 0 
       };
       
-      if (!user?.isSuperAdmin && !user?.schoolId) return emptyStats;
+      if (!user?.isSuperAdmin && !user?.schoolId) {
+        const cached = queryClient.getQueryData<DashboardStats>(queryKey);
+        if (cached) return cached;
+        return emptyStats;
+      }
 
       // فحص كاش الدالة المدمجة أولاً
       const summaryCache = queryClient.getQueryData<{ stats: DashboardStats }>(['admin-stats', 'summary', user?.schoolId, user?.id]);
@@ -110,18 +123,28 @@ export function useAdminStats() {
         
         if (error) {
           logger.warn('Dashboard stats RPC not available, using fallback method:', error.message);
-          return await fetchStatsFallback(user);
+          const fallback = await fetchStatsFallback(user);
+          const existing = queryClient.getQueryData<DashboardStats>(queryKey);
+          if ((!fallback || (fallback.students === 0 && fallback.teachers === 0)) && existing && existing.students > 0) {
+            return existing;
+          }
+          return fallback || existing || emptyStats;
         }
         
         return stats || emptyStats;
       } catch (error) {
         logger.warn('Error fetching admin stats via RPC, using fallback:', error);
-        return await fetchStatsFallback(user);
+        const fallback = await fetchStatsFallback(user);
+        const existing = queryClient.getQueryData<DashboardStats>(queryKey);
+        if ((!fallback || (fallback.students === 0 && fallback.teachers === 0)) && existing && existing.students > 0) {
+          return existing;
+        }
+        return fallback || existing || emptyStats;
       }
     },
     enabled: !!(session && (user?.schoolId || user?.isSuperAdmin)),
     staleTime: 3 * 60 * 1000,
-    gcTime: 24 * 60 * 60 * 1000,
+    gcTime: 1000 * 60 * 60 * 24 * 365, // سنة كاملة للحفاظ على الكاش في الذاكرة (Offline-First)
     placeholderData: keepPreviousData,
     refetchOnMount: false,
     refetchOnWindowFocus: false,
@@ -258,7 +281,6 @@ export function useTeacherStats() {
     },
     enabled: !!(session && user?.id && user?.schoolId && user?.role === 'teacher'),
     staleTime: 5 * 60 * 1000,
-    gcTime: 24 * 60 * 60 * 1000,
     placeholderData: (previousData) => previousData ?? queryClient.getQueryData(queryKey),
   });
 }
@@ -303,8 +325,7 @@ export function useAdminActivities() {
       return data || [];
     },
     enabled: !!(session && user?.schoolId && user?.id && user?.role === 'admin'),
-    staleTime: 60 * 1000,
-    gcTime: 10 * 60 * 1000,
+    staleTime: 3 * 60 * 1000,
     placeholderData: keepPreviousData,
   });
 }

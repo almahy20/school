@@ -151,13 +151,22 @@ function AppRoutes() {
 function prefetchCriticalPages() {
   const prefetch = () => {
     import("./pages/StudentsPage");
+    import("./pages/StudentDetailPage");
     import("./pages/ClassesPage");
+    import("./pages/ClassDetailPage");
     import("./pages/TeachersPage");
+    import("./pages/TeacherDetailPage");
     import("./pages/ParentsPage");
+    import("./pages/ParentDetailPage");
     import("./pages/AttendancePage");
     import("./pages/NotificationsPage");
     import("./pages/SettingsPage");
     import("./pages/FeesPage");
+    import("./pages/AdminConversationsPage");
+    import("./pages/ParentExamsPage");
+    import("./pages/ParentChildDetailPage");
+    import("./pages/StudentGradesPage");
+    import("./pages/StudentAttendancePage");
   };
   if (typeof window !== 'undefined') {
     if ('requestIdleCallback' in window) {

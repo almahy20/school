@@ -19,13 +19,16 @@ if (typeof window !== 'undefined') {
   });
 }
 
+export const PERSISTENT_GC_TIME = 1000 * 60 * 60 * 24 * 365; // سنة كاملة لضمان بقاء البيانات في الذاكرة (Offline-First)
+export const DEFAULT_STALE_TIME = 5 * 60 * 1000; // 5 دقائق: عرض فوري من الكاش دون إزعاج إعادة الجلب المتكررة
+
 export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       // ✅ Event-Driven Caching: الانتقال بين الصفحات فوري (0ms) مع إعادة التحقق في الخلفية إن كانت البيانات قديمة
       networkMode: 'offlineFirst',
-      staleTime: 60 * 1000, // 1 دقيقة لتوازن مثالي بين السرعة وتحديث البيانات
-      gcTime: 24 * 60 * 60 * 1000, // 24 ساعة (مطابق لـ maxAge لضمان استمرارية الكاش)
+      staleTime: DEFAULT_STALE_TIME,
+      gcTime: PERSISTENT_GC_TIME, // سنة كاملة لضمان بقاء البيانات في الذاكرة (Offline-First) وعدم مسحها لمجرد مرور وقت
       refetchOnWindowFocus: false, // لا تعيد الجلب عند فوكس النافذة — هدوء واستقرار تام
       refetchOnReconnect: true, // صمام أمان: فحص التحديثات تلقائياً عند عودة الاتصال بالإنترنت
       refetchOnMount: true, // ✅ عرض فوري من الكاش أولاً (0ms) مع تحديث هادئ بالخلفية إذا كانت البيانات فارغة أو stale
@@ -52,18 +55,45 @@ export const queryClient = new QueryClient({
 // لا يرتبط بـ version.json أو buildTimestamp لضمان بقاء كاش البيانات مستقراً عبر التحديثات وإعادة تحميل الكود فقط.
 export const CACHE_VERSION = 'v2.2';
 
+let pendingPersistTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingClientSnapshot: any = null;
+
+function flushPendingPersist() {
+  if (!pendingClientSnapshot) return;
+  const snapshot = pendingClientSnapshot;
+  pendingClientSnapshot = null;
+  if (pendingPersistTimer) {
+    clearTimeout(pendingPersistTimer);
+    pendingPersistTimer = null;
+  }
+  set('SCHOOL_APP_CACHE', snapshot).catch((e) => {
+    logger.warn('[queryClient] Failed to flush cache to IndexedDB:', e);
+  });
+}
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', flushPendingPersist);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushPendingPersist();
+  });
+}
+
 export const idbPersister = {
   persistClient: async (client: any) => {
     try {
-      await set('SCHOOL_APP_CACHE', client);
+      pendingClientSnapshot = client;
+      if (pendingPersistTimer) clearTimeout(pendingPersistTimer);
+      pendingPersistTimer = setTimeout(() => {
+        flushPendingPersist();
+      }, 400);
     } catch (e) {
       logger.warn('[queryClient] Failed to persist cache to IndexedDB:', e);
     }
   },
   restoreClient: async () => {
     try {
-      // ⏱️ Timeout safeguard (1.5s): إذا تأخر IndexedDB عن الاستجابة لا يحجب فتح التطبيق
-      const timeoutPromise = new Promise((resolve) => setTimeout(() => resolve(undefined), 1500));
+      // ⏱️ Timeout safeguard (5s): مهلة كافية لقراءة كاش IndexedDB الكبير على الهواتف البطيئة دون مسحه
+      const timeoutPromise = new Promise((resolve) => setTimeout(() => resolve(undefined), 5000));
       const getPromise = get('SCHOOL_APP_CACHE');
       const result = await Promise.race([getPromise, timeoutPromise]);
       return result;
@@ -74,6 +104,11 @@ export const idbPersister = {
   },
   removeClient: async () => {
     try {
+      pendingClientSnapshot = null;
+      if (pendingPersistTimer) {
+        clearTimeout(pendingPersistTimer);
+        pendingPersistTimer = null;
+      }
       await del('SCHOOL_APP_CACHE');
     } catch (e) {
       logger.warn('[queryClient] Failed to remove cache from IndexedDB:', e);
@@ -81,54 +116,77 @@ export const idbPersister = {
   },
 };
 
+const ALLOWED_PERSIST_KEYS = new Set([
+  'school-branding',
+  'school-by-slug',
+  'schools',
+  'profile',
+  'parent-children',
+  'parent-children-basic',
+  'pending-parents',
+  'parent',
+  'parents',
+  'child-full-details',
+  'student',
+  'students',
+  'teacher',
+  'teachers',
+  'teacher-classes',
+  'class',
+  'classes',
+  'attendance',
+  'student-attendance',
+  'student-attendance-summary',
+  'teacher-attendance',
+  'grades',
+  'student-grades',
+  'student-grades-full',
+  'exam-templates',
+  'electronic-exams',
+  'exam-questions',
+  'exam-review-questions',
+  'exam-attempts',
+  'exam-retake-grants',
+  'card-matrix-grades',
+  'card-matrix-attendance',
+  'fees',
+  'conversations',
+  'conversation',
+  'conversation-messages',
+  'conversations-unread-count',
+  'conversations-parent-unread',
+  'class-chat-rooms',
+  'class-chat-messages',
+  'notifications',
+  'notifications-unread-counts',
+  'unread-announcements',
+  'curriculum',
+  'admin-stats',
+  'teacher-stats',
+  'admin-activities',
+  'admin-dashboard-summary',
+  'admin-users',
+  'users',
+  'database-stats',
+  'data-retention-policies',
+  'order',
+  'school-orders',
+]);
+
 export const persistOptions = {
   persister: idbPersister,
-  maxAge: 24 * 60 * 60 * 1000, // 24 hours
+  maxAge: PERSISTENT_GC_TIME, // سنة كاملة لضمان بقاء البيانات في IndexedDB عند فتح التطبيق بعد أسبوع أو أكثر
   buster: CACHE_VERSION, // ✅ Forces cache clear when version changes
-  shouldPersistQuery: (query: any) => {
-    // Don't persist errors, pending states, or temporary data
-    if (query.state.status !== 'success') return false;
-    if (query.meta?.persist === false) return false;
+  dehydrateOptions: {
+    shouldDehydrateQuery: (query: any) => {
+      if (query.state.status !== 'success') return false;
+      if (query.meta?.persist === false) return false;
+      // لا نحفظ بيانات الـ placeholder الجزئية فوق البيانات الكاملة في IndexedDB
+      if ((query.state.data as any)?._isPlaceholder === true) return false;
 
-    // ✅ استراتيجية ذكية: حفظ البيانات الرئيسية في ذاكرة الهاتف لتفتح الصفحات في أجزاء من الثانية
-    const key = String(query.queryKey[0]);
-    const allowedKeys = [
-      'school-branding',
-      'school-by-slug',
-      'profile',
-      'parent-children',
-      'child-full-details',
-      'students',
-      'classes',
-      'teachers',
-      'teacher-classes',
-      'parents',
-      'attendance',
-      'student-attendance',
-      'student-attendance-summary',
-      'teacher-attendance',
-      'grades',
-      'student-grades',
-      'student-grades-full',
-      'fees',
-      'electronic-exams',
-      'conversations',
-      'conversation',
-      'conversation-messages',
-      'conversations-parent-unread',
-      'class-chat-rooms',
-      'class-chat-messages',
-      'notifications',
-      'notifications-unread-counts',
-      'unread-announcements',
-      'curriculum',
-      'admin-stats',
-      'teacher-stats',
-      'admin-activities',
-      'admin-dashboard-summary',
-      'users'
-    ];
-    return allowedKeys.includes(key);
+      const key = String(query.queryKey[0]);
+      return ALLOWED_PERSIST_KEYS.has(key);
+    },
   },
 };
 

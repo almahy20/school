@@ -39,6 +39,10 @@ export interface ElectronicExam {
   available_from?: string | null;
   available_until?: string | null;
   language?: 'ar' | 'en';
+  /** الحد الزمني لكل سؤال بالثواني (اختياري) */
+  question_time_limit_seconds?: number | null;
+  /** منع الطالب من الرجوع إلى الأسئلة السابقة */
+  prevent_backtracking?: boolean;
   /** الحد الأساسي للمحاولات (1 افتراضياً) + المحاولات الإضافية الممنوحة للطالب */
   max_attempts?: number;
   created_at: string;
@@ -168,8 +172,7 @@ export function useClassElectronicExams(classId: string | null) {
       })) as ElectronicExam[];
     },
     enabled: !!(session && user?.schoolId && classId),
-    staleTime: 30 * 1000,
-    gcTime: 5 * 60 * 1000,
+    staleTime: 3 * 60 * 1000,
   });
 }
 
@@ -356,25 +359,43 @@ export function useCreateElectronicExam() {
       available_from?: string | null;
       available_until?: string | null;
       language?: 'ar' | 'en';
+      question_time_limit_seconds?: number | null;
+      prevent_backtracking?: boolean;
     }) => {
       if (!user?.schoolId || !user?.id) throw new Error('بيانات المستخدم غير مكتملة');
-      const { data: exam, error } = await db
+      const baseInsert = {
+        school_id:        user.schoolId,
+        teacher_id:       user.id,
+        class_id:         data.class_id,
+        title:            data.title.trim(),
+        subject:          data.subject.trim(),
+        duration_minutes: data.duration_minutes,
+        instructions:     data.instructions?.trim() || null,
+        available_from:   data.available_from || new Date().toISOString(),
+        available_until:  data.available_until || null,
+        language:         data.language || 'ar',
+        status:           'draft',
+      };
+      const extendedInsert = {
+        ...baseInsert,
+        question_time_limit_seconds: data.question_time_limit_seconds ?? null,
+        prevent_backtracking:        data.prevent_backtracking ?? false,
+      };
+      let { data: exam, error } = await db
         .from('electronic_exams')
-        .insert({
-          school_id:        user.schoolId,
-          teacher_id:       user.id,
-          class_id:         data.class_id,
-          title:            data.title.trim(),
-          subject:          data.subject.trim(),
-          duration_minutes: data.duration_minutes,
-          instructions:     data.instructions?.trim() || null,
-          available_from:   data.available_from || new Date().toISOString(),
-          available_until:  data.available_until || null,
-          language:         data.language || 'ar',
-          status:           'draft',
-        })
+        .insert(extendedInsert)
         .select()
         .single();
+      if (error && (error.code === 'PGRST204' || error.code === '42703')) {
+        logger.warn('[useCreateElectronicExam] anti-book columns missing in DB, falling back:', error.message);
+        const retry = await db
+          .from('electronic_exams')
+          .insert(baseInsert)
+          .select()
+          .single();
+        exam = retry.data;
+        error = retry.error;
+      }
       if (error) throw error;
       return exam;
     },
@@ -403,15 +424,31 @@ export function useUpdateElectronicExam() {
       available_from?: string | null;
       available_until?: string | null;
       language?: 'ar' | 'en';
+      question_time_limit_seconds?: number | null;
+      prevent_backtracking?: boolean;
       status?: ExamStatus;
     }) => {
       const { id, class_id, ...updates } = data;
-      const { data: exam, error } = await db
+      void class_id;
+      let { data: exam, error } = await db
         .from('electronic_exams')
         .update({ ...updates, updated_at: new Date().toISOString() })
         .eq('id', id)
         .select()
         .single();
+      if (error && (error.code === 'PGRST204' || error.code === '42703')) {
+        const { question_time_limit_seconds: _qtl, prevent_backtracking: _pb, ...fallbackUpdates } = updates;
+        void _qtl;
+        void _pb;
+        const retry = await db
+          .from('electronic_exams')
+          .update({ ...fallbackUpdates, updated_at: new Date().toISOString() })
+          .eq('id', id)
+          .select()
+          .single();
+        exam = retry.data;
+        error = retry.error;
+      }
       if (error) throw error;
       return exam;
     },
@@ -818,8 +855,7 @@ export function useParentElectronicExams() {
     },
     // ✅ لا يتم جلب اختبارات أولياء الأمور إلا إذا كان المستخدم ولي أمر فعلياً
     enabled: !!(session && user?.id && user?.role === 'parent'),
-    staleTime: 30 * 1000,
-    gcTime: 5 * 60 * 1000,
+    staleTime: 3 * 60 * 1000,
   });
 }
 

@@ -35,7 +35,6 @@ export function useCurriculums() {
     },
     enabled: !!session && !!user?.schoolId,
     staleTime: 60 * 60 * 1000, // 1 hour - curriculums are static
-    gcTime: 2 * 60 * 60 * 1000,
     placeholderData: keepPreviousData,
     retry: 1,
     retryDelay: 1000,
@@ -59,7 +58,6 @@ export function useCurriculumSubjects(curriculumId: string | null) {
     },
     enabled: !!curriculumId,
     staleTime: 1000 * 60 * 60,
-    gcTime: 1000 * 60 * 60 * 2,
     refetchOnWindowFocus: false,
     refetchOnReconnect: false,
     placeholderData: keepPreviousData,

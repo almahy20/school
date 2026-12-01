@@ -8,6 +8,11 @@ export const examSchema = z.object({
   available_until:  z.string().optional(),
   language:         z.enum(['ar', 'en']).default('ar'),
   instructions:     z.string().max(1000, 'الحد الأقصى 1000 حرف').optional(),
+  question_time_limit_seconds: z.preprocess(
+    val => (val === '' || val === null || val === undefined ? null : Number(val)),
+    z.number().min(10, 'الحد الأدنى 10 ثوانٍ').max(600, 'الحد الأقصى 600 ثانية').nullable(),
+  ).optional().default(null),
+  prevent_backtracking: z.boolean().default(false),
 });
 
 export type ExamFormData = z.infer<typeof examSchema>;
@@ -19,6 +24,24 @@ export interface LocalQuestion {
   question_text: string;
   options: string[]; // MCQ options or fill_blank alternatives
   correct_answer: string;
+}
+
+export const MIN_MCQ_OPTIONS = 2;
+export const MAX_MCQ_OPTIONS = 6;
+export const OPTION_LETTERS_AR = ['أ', 'ب', 'ج', 'د', 'هـ', 'و'];
+export const OPTION_LETTERS_EN = ['A', 'B', 'C', 'D', 'E', 'F'];
+
+export function getOptionLetters(isEn: boolean): string[] {
+  return isEn ? OPTION_LETTERS_EN : OPTION_LETTERS_AR;
+}
+
+export function getOptionLetter(index: number, isEn: boolean): string {
+  const letters = getOptionLetters(isEn);
+  return letters[index] || String(index + 1);
+}
+
+export function getCleanMcqOptions(options: string[]): string[] {
+  return options.map(o => o.trim()).filter(Boolean);
 }
 
 export function makeKey() {

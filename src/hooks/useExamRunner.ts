@@ -12,6 +12,12 @@ import {
   type ElectronicExam,
   type ExamQuestion,
 } from '@/hooks/queries/useElectronicExams';
+import {
+  attachExamGuardListeners,
+  isNativeAndroid,
+  startExamGuard,
+  stopExamGuard,
+} from '@/lib/examGuard';
 
 // ── Seeded Shuffle (deterministic per student+exam, consistent across renders)
 function seededShuffle<T>(arr: T[], seed: string): T[] {
@@ -27,6 +33,10 @@ function seededShuffle<T>(arr: T[], seed: string): T[] {
 }
 
 export type ExamScreen = 'confirm' | 'taking' | 'result';
+export type AutoSubmitReason = 'time_up' | 'intentional_exit' | 'max_violations' | null;
+
+const MAX_WEB_OR_FOCUS_VIOLATIONS = 2;
+const VIOLATION_COOLDOWN_MS = 1200;
 
 export interface SubmitResult {
   score: number;
@@ -48,13 +58,21 @@ export function useExamRunner({ exam, studentId }: UseExamRunnerParams) {
   const parentId = user?.id ?? '';
   const schoolId = exam.school_id || user?.schoolId || '';
 
+  const perQuestionLimit = useMemo(() => {
+    const val = exam.question_time_limit_seconds;
+    return typeof val === 'number' && val > 0 ? val : null;
+  }, [exam.question_time_limit_seconds]);
+  const preventBacktracking = !!exam.prevent_backtracking || perQuestionLimit !== null;
+
   const [screen, setScreen] = useState<ExamScreen>('confirm');
   const [currentQ, setCurrentQ] = useState(0);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [timeLeft, setTimeLeft] = useState(exam.duration_minutes * 60);
+  const [questionTimeLeft, setQuestionTimeLeft] = useState<number | null>(perQuestionLimit);
   const [showEndDialog, setShowEndDialog] = useState(false);
   const [submitResult, setSubmitResult] = useState<SubmitResult | null>(null);
   const startTimeRef = useRef<number>(0);
+  const questionStartedAtRef = useRef<number>(0);
   const currentQRef = useRef(0);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const answersRef = useRef<Record<string, string>>({});
@@ -63,13 +81,14 @@ export function useExamRunner({ exam, studentId }: UseExamRunnerParams) {
   const draftStartedAtRef = useRef<string>(new Date().toISOString());
 
   // ── Anti-Cheat State ────────────────────────────────────────────────────────
-  // ملاحظة تصميمية: كل مغادرة للشاشة (hidden) تُحتسب في سجل النزاهة،
-  // لكن لا يوجد تسليم تلقائي عند تجاوز حد معيّن — لأن انقطاع الجهاز أو مكالمة
-  // واردة كانا يُسقطان الاختبار بالإجابات الناقصة. القرار النهائي للمعلم.
   const [tabSwitchCount, setTabSwitchCount] = useState(0);
   const [showCheatWarning, setShowCheatWarning] = useState(false);
   const [cheatWarningMsg, setCheatWarningMsg] = useState('');
+  const [autoSubmitReason, setAutoSubmitReason] = useState<AutoSubmitReason>(null);
   const tabSwitchCountRef = useRef(0);
+  const isCallActiveRef = useRef(false);
+  const lastViolationAtRef = useRef(0);
+  const pendingForceSubmitRef = useRef<AutoSubmitReason>(null);
 
   const { data: rawQuestions = [], isLoading: qLoading } = useExamQuestions(exam.id, { excludeAnswer: true });
   const submitAttempt = useSubmitExamAttempt();
@@ -94,14 +113,26 @@ export function useExamRunner({ exam, studentId }: UseExamRunnerParams) {
 
   // ── نسخة محلية (localStorage) — تصمد أمام إغلاق التاب وموت الجهاز ──────────
   const persistLocal = useCallback(
-    (overrides?: Partial<{ answers: Record<string, string>; currentQ: number; tabSwitchCount: number }>) => {
+    (overrides?: Partial<{
+      answers: Record<string, string>;
+      currentQ: number;
+      tabSwitchCount: number;
+      forceSubmitReason: AutoSubmitReason;
+      questionStartTime: number;
+    }>) => {
       try {
+        const existingRaw = localStorage.getItem(storageKey);
+        const existing = existingRaw ? JSON.parse(existingRaw) : {};
         localStorage.setItem(storageKey, JSON.stringify({
           startTime: startTimeRef.current,
           startedAt: draftStartedAtRef.current,
           answers: overrides?.answers ?? answersRef.current,
           currentQ: overrides?.currentQ ?? currentQRef.current,
           tabSwitchCount: overrides?.tabSwitchCount ?? tabSwitchCountRef.current,
+          questionStartTime: overrides?.questionStartTime ?? questionStartedAtRef.current,
+          forceSubmitReason: overrides && 'forceSubmitReason' in overrides
+            ? overrides.forceSubmitReason
+            : (existing?.forceSubmitReason ?? null),
         }));
       } catch {
         // localStorage غير متاح — غير حرج
@@ -135,6 +166,7 @@ export function useExamRunner({ exam, studentId }: UseExamRunnerParams) {
       restoredQ: number,
       restoredTabSwitches: number,
       startedAtIso: string,
+      restoredQuestionStartMs?: number,
     ) => {
       startTimeRef.current = startMs;
       draftStartedAtRef.current = startedAtIso;
@@ -142,6 +174,14 @@ export function useExamRunner({ exam, studentId }: UseExamRunnerParams) {
       setAnswers(restoredAnswers);
       currentQRef.current = restoredQ;
       setCurrentQ(restoredQ);
+      const qStart = restoredQuestionStartMs && restoredQuestionStartMs > 0 ? restoredQuestionStartMs : Date.now();
+      questionStartedAtRef.current = qStart;
+      if (perQuestionLimit !== null) {
+        const qElapsed = Math.floor((Date.now() - qStart) / 1000);
+        setQuestionTimeLeft(Math.max(0, perQuestionLimit - qElapsed));
+      } else {
+        setQuestionTimeLeft(null);
+      }
       tabSwitchCountRef.current = restoredTabSwitches;
       setTabSwitchCount(restoredTabSwitches);
       setTimeLeft(Math.max(0, exam.duration_minutes * 60 - Math.floor((Date.now() - startMs) / 1000)));
@@ -155,6 +195,8 @@ export function useExamRunner({ exam, studentId }: UseExamRunnerParams) {
       let localStartedAt = '';
       let localQ = 0;
       let localTabSwitches = 0;
+      let localQuestionStartMs = 0;
+      let localForceReason: AutoSubmitReason = null;
       let localValid = false;
       try {
         const saved = localStorage.getItem(storageKey);
@@ -166,7 +208,9 @@ export function useExamRunner({ exam, studentId }: UseExamRunnerParams) {
             localAnswers = parsed.answers;
             localQ = typeof parsed.currentQ === 'number' ? parsed.currentQ : 0;
             localTabSwitches = parsed.tabSwitchCount || 0;
-            localValid = (exam.duration_minutes * 60 - Math.floor((Date.now() - localStartMs) / 1000)) > 5;
+            localQuestionStartMs = typeof parsed.questionStartTime === 'number' ? parsed.questionStartTime : 0;
+            localForceReason = parsed.forceSubmitReason || null;
+            localValid = !!localForceReason || (exam.duration_minutes * 60 - Math.floor((Date.now() - localStartMs) / 1000)) > 5;
           }
           if (!localValid) localStorage.removeItem(storageKey);
         }
@@ -189,28 +233,39 @@ export function useExamRunner({ exam, studentId }: UseExamRunnerParams) {
           // دمج الإجابات: المحلية تتقدّم لأنها الأحدث، والمسودة تغطي ما لم يُكتب محلياً
           const merged = { ...draft.answers, ...localAnswers };
           const hasMergedAnswers = Object.keys(merged).length > 0;
+          if (localForceReason) {
+            pendingForceSubmitRef.current = localForceReason;
+          }
           applyRestore(
             draftStartMs,
             merged,
-            hasMergedAnswers ? draft.current_question_index : localQ,
+            hasMergedAnswers ? Math.max(draft.current_question_index, localQ) : localQ,
             Math.max(draft.tab_switches_count, localTabSwitches),
             draft.started_at,
+            localQuestionStartMs,
           );
-          persistLocal({ answers: merged });
-          toast.info('تم استرجاع إجاباتك ومتابعة الاختبار من حيث توقفت 🔄');
+          persistLocal({ answers: merged, forceSubmitReason: localForceReason });
+          if (!localForceReason) {
+            toast.info('تم استرجاع إجاباتك ومتابعة الاختبار من حيث توقفت 🔄');
+          }
           return;
         }
       }
 
       if (localValid) {
-        applyRestore(localStartMs, localAnswers, localQ, localTabSwitches, localStartedAt);
-        toast.info('تم استرجاع إجاباتك ومتابعة الاختبار 🔄');
+        if (localForceReason) {
+          pendingForceSubmitRef.current = localForceReason;
+        }
+        applyRestore(localStartMs, localAnswers, localQ, localTabSwitches, localStartedAt, localQuestionStartMs);
+        if (!localForceReason) {
+          toast.info('تم استرجاع إجاباتك ومتابعة الاختبار 🔄');
+        }
       }
     };
 
     void restore();
     return () => { cancelled = true; };
-  }, [storageKey, exam.id, studentId, exam.duration_minutes, persistLocal]);
+  }, [storageKey, exam.id, studentId, exam.duration_minutes, perQuestionLimit, persistLocal]);
 
   // Always keep answersRef in sync with latest answers and auto-save locally
   const updateAnswer = useCallback((questionId: string, value: string) => {
@@ -223,12 +278,21 @@ export function useExamRunner({ exam, studentId }: UseExamRunnerParams) {
   }, [persistLocal]);
 
   const navigateToQ = useCallback((idx: number) => {
+    if (preventBacktracking && idx < currentQRef.current) return;
+    if (perQuestionLimit !== null && idx > currentQRef.current + 1) return;
     currentQRef.current = idx;
     setCurrentQ(idx);
-    persistLocal({ currentQ: idx });
-  }, [persistLocal]);
+    if (perQuestionLimit !== null) {
+      const qStart = Date.now();
+      questionStartedAtRef.current = qStart;
+      setQuestionTimeLeft(perQuestionLimit);
+      persistLocal({ currentQ: idx, questionStartTime: qStart });
+    } else {
+      persistLocal({ currentQ: idx });
+    }
+  }, [persistLocal, preventBacktracking, perQuestionLimit]);
 
-  const handleSubmit = useCallback(async (auto = false) => {
+  const handleSubmit = useCallback(async (auto = false, reason: AutoSubmitReason = auto ? 'time_up' : null) => {
     if (isSubmittingRef.current) return;
     isSubmittingRef.current = true;
     if (timerRef.current) {
@@ -258,6 +322,9 @@ export function useExamRunner({ exam, studentId }: UseExamRunnerParams) {
       }
       // ننتظر الحذف حتى لا تبقى مسودة قديمة تُعيد الطالب للاختبار بعد تسليمه
       await deleteExamDraft(exam.id, studentId);
+      pendingForceSubmitRef.current = null;
+      void stopExamGuard();
+      setAutoSubmitReason(reason);
       setSubmitResult({
         score: result.score,
         totalScore: result.totalScore,
@@ -266,7 +333,13 @@ export function useExamRunner({ exam, studentId }: UseExamRunnerParams) {
       });
       setScreen('result');
       if (auto) {
-        toast.info('انتهى وقت الاختبار — تم إرسال وتصحيح جميع إجاباتك التي قمت بحلها تلقائياً');
+        if (reason === 'intentional_exit') {
+          toast.error('تم إنهاء وتسليم الاختبار تلقائياً بسبب مغادرة التطبيق');
+        } else if (reason === 'max_violations') {
+          toast.error('تم إنهاء وتسليم الاختبار تلقائياً لتكرار مغادرة شاشة الاختبار');
+        } else {
+          toast.info('انتهى وقت الاختبار — تم إرسال وتصحيح جميع إجاباتك التي قمت بحلها تلقائياً');
+        }
       }
     } catch (err: any) {
       toast.error('حدث خطأ أثناء إرسال الاختبار', { description: err.message });
@@ -283,7 +356,8 @@ export function useExamRunner({ exam, studentId }: UseExamRunnerParams) {
   /** يقيس الوقت من الساعة الحقيقية — لا يعتمد على نُقرات setInterval المخنوقة في التاب المخفي */
   const resyncTime = useCallback(() => {
     if (!startTimeRef.current) return;
-    const elapsed = Math.floor((Date.now() - startTimeRef.current) / 1000);
+    const now = Date.now();
+    const elapsed = Math.floor((now - startTimeRef.current) / 1000);
     const remaining = Math.max(0, exam.duration_minutes * 60 - elapsed);
     setTimeLeft(remaining);
     if (remaining <= 0) {
@@ -291,9 +365,37 @@ export function useExamRunner({ exam, studentId }: UseExamRunnerParams) {
         clearInterval(timerRef.current);
         timerRef.current = null;
       }
-      handleSubmitRef.current(true);
+      handleSubmitRef.current(true, 'time_up');
+      return;
     }
-  }, [exam.duration_minutes]);
+
+    if (perQuestionLimit !== null && questions.length > 0 && questionStartedAtRef.current > 0) {
+      const qElapsed = Math.floor((now - questionStartedAtRef.current) / 1000);
+      const qRemaining = Math.max(0, perQuestionLimit - qElapsed);
+      if (qRemaining <= 0) {
+        const steps = Math.max(1, Math.floor(qElapsed / perQuestionLimit));
+        const nextIdx = currentQRef.current + steps;
+        if (nextIdx >= questions.length) {
+          if (timerRef.current) {
+            clearInterval(timerRef.current);
+            timerRef.current = null;
+          }
+          handleSubmitRef.current(true, 'time_up');
+          return;
+        }
+        const newQStart = questionStartedAtRef.current + steps * perQuestionLimit * 1000;
+        currentQRef.current = nextIdx;
+        questionStartedAtRef.current = newQStart;
+        setCurrentQ(nextIdx);
+        const newQRemaining = Math.max(0, perQuestionLimit - Math.floor((now - newQStart) / 1000));
+        setQuestionTimeLeft(newQRemaining);
+        persistLocal({ currentQ: nextIdx, questionStartTime: newQStart });
+        toast.info('انتهى وقت السؤال — تم الانتقال للسؤال التالي تلقائياً');
+      } else {
+        setQuestionTimeLeft(qRemaining);
+      }
+    }
+  }, [exam.duration_minutes, perQuestionLimit, questions.length, persistLocal]);
 
   // Timer — الزمن الحقيقي الفعلي وليس عدد النُقرات
   useEffect(() => {
@@ -329,32 +431,131 @@ export function useExamRunner({ exam, studentId }: UseExamRunnerParams) {
     return () => clearInterval(id);
   }, [screen, persistDraft]);
 
-  // ── Anti-Cheat: رصد مغادرة الشاشة (بدون تسليم تلقائي) ──────────────────────
+  // استكمال التسليم الإجباري فور تحميل الأسئلة إذا كان الطالب قد أُغلق تطبيقه بعد محاولة خروج متعمد
+  useEffect(() => {
+    if (screen !== 'taking' || !pendingForceSubmitRef.current || qLoading) return;
+    const reason = pendingForceSubmitRef.current;
+    pendingForceSubmitRef.current = null;
+    void handleSubmitRef.current(true, reason);
+  }, [screen, qLoading, questions.length]);
+
+  // ── Anti-Cheat: الحماية على الأندرويد والويب (منع التبديل + استثناء المكالمات وفصل الجهاز) ──
   useEffect(() => {
     if (screen !== 'taking') return;
 
-    const handleVisibilityChange = () => {
-      // Only count true tab/app hidden states, never trigger on keyboard focus / blur
-      if (document.visibilityState === 'hidden') {
+    const nativeAndroid = isNativeAndroid();
+    const enteredAt = Date.now();
+    let blurTimer: ReturnType<typeof setTimeout> | null = null;
+
+    if (nativeAndroid) {
+      void startExamGuard();
+    }
+
+    const triggerForcedSubmit = (reason: Exclude<AutoSubmitReason, null>) => {
+      if (isSubmittingRef.current) return;
+      pendingForceSubmitRef.current = reason;
+      persistLocal({ tabSwitchCount: tabSwitchCountRef.current, forceSubmitReason: reason });
+      persistDraft();
+      void handleSubmitRef.current(true, reason);
+    };
+
+    const registerViolation = (message: string) => {
+      const now = Date.now();
+      if (now - lastViolationAtRef.current < VIOLATION_COOLDOWN_MS) return;
+      lastViolationAtRef.current = now;
+
+      tabSwitchCountRef.current += 1;
+      const count = tabSwitchCountRef.current;
+      setTabSwitchCount(count);
+
+      if (count >= MAX_WEB_OR_FOCUS_VIOLATIONS) {
+        triggerForcedSubmit('max_violations');
+        return;
+      }
+
+      persistLocal({ tabSwitchCount: count });
+      setCheatWarningMsg(message.replace('{count}', String(count)));
+      setShowCheatWarning(true);
+      persistDraft();
+    };
+
+    const removeNativeListeners = attachExamGuardListeners({
+      onCallStateChanged: ({ active }) => {
+        isCallActiveRef.current = active;
+        if (active) {
+          persistDraft();
+          toast.info('تم رصد مكالمة هاتفية واردة — إجاباتك محفوظة والوقت مستمر');
+        }
+      },
+      onExitDetected: () => {
+        if (isCallActiveRef.current) return;
+        lastViolationAtRef.current = Date.now();
         tabSwitchCountRef.current += 1;
-        const count = tabSwitchCountRef.current;
-        setTabSwitchCount(count);
-        persistLocal({ tabSwitchCount: count });
-        setCheatWarningMsg(
-          `⚠️ تنبيه أمني: تم رصد مغادرة شاشة الاختبار! (مخالفة ${count}). يُرجى البقاء في صفحة الاختبار — كل مغادرة تُسجَّل في تقرير النزاهة.`,
+        setTabSwitchCount(tabSwitchCountRef.current);
+        triggerForcedSubmit('intentional_exit');
+      },
+      onWindowFocusLost: () => {
+        if (isCallActiveRef.current) return;
+        registerViolation(
+          '⚠️ تحذير أمني أخير ({count}): تم رصد فتح نافذة أخرى فوق الاختبار! التكرار سيؤدي لتسليم الاختبار تلقائياً.',
         );
-        setShowCheatWarning(true);
-        // احفظ التقدّم فور مغادرة الشاشة حتى يصمد أمام موت الجهاز أو انقطاع الشبكة
+      },
+    });
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        // احفظ التقدّم دائماً فور اختفاء الشاشة تحسباً لفصل الجهاز فجأة أو مكالمة
         persistDraft();
+        if (!nativeAndroid && Date.now() - enteredAt > 1500) {
+          registerViolation(
+            '⚠️ تحذير أمني أخير ({count}): مغادرة شاشة الاختبار مرة أخرى ستؤدي إلى تسليم الاختبار تلقائياً!',
+          );
+        }
       } else {
-        // عاد الطالب — أعِد حساب الوقت الحقيقي فوراً (المؤقّت كان مُخنَقاً أثناء الغياب)
+        if (pendingForceSubmitRef.current && !isSubmittingRef.current) {
+          const reason = pendingForceSubmitRef.current;
+          pendingForceSubmitRef.current = null;
+          void handleSubmitRef.current(true, reason);
+          return;
+        }
         resyncTime();
       }
     };
 
+    const handleWindowBlur = () => {
+      if (nativeAndroid || Date.now() - enteredAt <= 1500) return;
+      if (blurTimer) clearTimeout(blurTimer);
+      blurTimer = setTimeout(() => {
+        if (document.visibilityState === 'visible' && typeof document.hasFocus === 'function' && !document.hasFocus()) {
+          registerViolation(
+            '⚠️ تحذير أمني أخير ({count}): تم رصد انتقال التركيز إلى نافذة أخرى! التكرار سيؤدي لتسليم الاختبار تلقائياً.',
+          );
+        }
+      }, 250);
+    };
+
+    const handleFullscreenChange = () => {
+      if (nativeAndroid || Date.now() - enteredAt <= 1500) return;
+      if (!document.fullscreenElement) {
+        registerViolation(
+          '⚠️ تحذير أمني أخير ({count}): تم الخروج من وضع ملء الشاشة! التكرار سيؤدي لتسليم الاختبار تلقائياً.',
+        );
+      }
+    };
+
     document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('blur', handleWindowBlur);
+    document.addEventListener('fullscreenchange', handleFullscreenChange);
+
     return () => {
+      if (blurTimer) clearTimeout(blurTimer);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('blur', handleWindowBlur);
+      document.removeEventListener('fullscreenchange', handleFullscreenChange);
+      removeNativeListeners();
+      if (nativeAndroid) {
+        void stopExamGuard();
+      }
     };
   }, [screen, persistDraft, persistLocal, resyncTime]);
 
@@ -368,8 +569,10 @@ export function useExamRunner({ exam, studentId }: UseExamRunnerParams) {
     if (isExpired || isNotStarted) return;
     const now = Date.now();
     startTimeRef.current = now;
+    questionStartedAtRef.current = now;
     draftStartedAtRef.current = new Date(now).toISOString();
     setTimeLeft(exam.duration_minutes * 60);
+    setQuestionTimeLeft(perQuestionLimit);
     answersRef.current = {};
     setAnswers({});
     currentQRef.current = 0;
@@ -377,14 +580,20 @@ export function useExamRunner({ exam, studentId }: UseExamRunnerParams) {
     isSubmittingRef.current = false;
     tabSwitchCountRef.current = 0;
     setTabSwitchCount(0);
+    setAutoSubmitReason(null);
+    pendingForceSubmitRef.current = null;
+    isCallActiveRef.current = false;
+    lastViolationAtRef.current = 0;
     setShowCheatWarning(false);
-    persistLocal({ answers: {}, currentQ: 0, tabSwitchCount: 0 });
-    try {
-      if (typeof document !== 'undefined' && document.documentElement.requestFullscreen) {
-        document.documentElement.requestFullscreen().catch(() => {});
-      }
-    } catch {
-      // fullscreen API not available — non-critical
+    persistLocal({
+      answers: {},
+      currentQ: 0,
+      tabSwitchCount: 0,
+      questionStartTime: now,
+      forceSubmitReason: null,
+    });
+    if (!isNativeAndroid()) {
+      void startExamGuard();
     }
     setScreen('taking');
   };
@@ -395,6 +604,9 @@ export function useExamRunner({ exam, studentId }: UseExamRunnerParams) {
     currentQ,
     answers,
     timeLeft,
+    questionTimeLeft,
+    perQuestionLimit,
+    preventBacktracking,
     showEndDialog,
     setShowEndDialog,
     submitResult,
@@ -402,6 +614,7 @@ export function useExamRunner({ exam, studentId }: UseExamRunnerParams) {
     showCheatWarning,
     setShowCheatWarning,
     cheatWarningMsg,
+    autoSubmitReason,
     questions,
     qLoading,
     isExpired,

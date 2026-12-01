@@ -9,13 +9,16 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Switch } from '@/components/ui/switch';
 import { useBranding } from '@/hooks/queries/useBranding';
+import { useClassStudents } from '@/hooks/queries/useStudents';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/integrations/supabase/client';
 import {
-  Printer,
-  FileSpreadsheet,
+  FileDown,
+  Loader2,
   School,
 } from 'lucide-react';
+import { jsPDF } from 'jspdf';
+import html2canvas from 'html2canvas';
 import { QueryStateHandler } from '@/components/QueryStateHandler';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
@@ -25,6 +28,14 @@ interface SubjectTemplate {
   subject: string;
   score_type?: 'numeric' | 'text';
   max_score?: number;
+  created_at?: string;
+}
+
+const ABSENT_VALUES = new Set(['غائب', 'غ', 'غياب', 'absent']);
+
+function isAbsentScore(val?: string | null): boolean {
+  if (!val) return false;
+  return ABSENT_VALUES.has(val.trim().toLowerCase());
 }
 
 interface CardGradesExportModalProps {
@@ -47,49 +58,119 @@ export function CardGradesExportModal({
   const { user } = useAuth();
   const { data: branding } = useBranding();
 
-  // Settings State - Default to A1 as requested
-  const [pageSize, setPageSize] = useState<'a1' | 'a3' | 'a4'>('a1');
-  const [orientation, setOrientation] = useState<'landscape' | 'portrait'>('landscape');
+  // Fixed to A4 Landscape for consistent printable PDF output
   const [showSchoolHeader, setShowSchoolHeader] = useState(true);
-  const [showLogo, setShowLogo] = useState(true);
+  const [showLogo] = useState(true);
   const [showTotals, setShowTotals] = useState(true);
   const [showPercentage, setShowPercentage] = useState(true);
   const [showSignatures, setShowSignatures] = useState(true);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
 
-  // Fetch all students in this class with their grades
+  // Reuse unified class students cache (0ms if already loaded) and fetch only grades
   const {
-    data: rawStudentsData,
-    isLoading,
-    error,
-    refetch,
-  } = useQuery({
-    queryKey: ['card-matrix-grades', classId, folderName, user?.schoolId],
-    queryFn: async () => {
-      if (!user?.schoolId || !classId) return [];
-      const { data, error } = await supabase
-        .from('students')
-        .select(`
-          id,
-          name,
-          grades!grades_student_id_fkey(
-            id,
-            score,
-            exam_template_id,
-            subject,
-            term
-          )
-        `)
-        .eq('school_id', user.schoolId)
-        .eq('class_id', classId)
-        .order('name');
+    data: classStudentsData = [],
+    isLoading: studentsLoading,
+    error: studentsError,
+    refetch: refetchStudents,
+  } = useClassStudents(isOpen ? classId : null);
 
-      if (error) throw error;
+  const studentIds = useMemo(() => classStudentsData.map(s => s.id), [classStudentsData]);
+
+  const {
+    data: classGradesData = [],
+    isLoading: gradesLoading,
+    error: gradesError,
+    refetch: refetchGrades,
+  } = useQuery({
+    queryKey: ['card-matrix-grades', classId, folderName, user?.schoolId, studentIds],
+    queryFn: async () => {
+      if (!user?.schoolId || studentIds.length === 0) return [];
+      const { data, error: gErr } = await supabase
+        .from('grades')
+        .select('id, student_id, score, exam_template_id, subject, term, date')
+        .eq('school_id', user.schoolId)
+        .in('student_id', studentIds);
+      if (gErr) throw gErr;
       return data || [];
     },
-    enabled: isOpen && !!(user?.schoolId && classId),
+    enabled: isOpen && !!(user?.schoolId && classId) && studentIds.length > 0,
   });
 
-  const students = useMemo(() => rawStudentsData || [], [rawStudentsData]);
+  const students = useMemo(() => {
+    const byStudent = new Map<string, any[]>();
+    classGradesData.forEach((g: any) => {
+      const arr = byStudent.get(g.student_id) || [];
+      arr.push(g);
+      byStudent.set(g.student_id, arr);
+    });
+    return classStudentsData.map(s => ({
+      ...s,
+      grades: byStudent.get(s.id) || [],
+    }));
+  }, [classStudentsData, classGradesData]);
+
+  const isLoading = (studentsLoading && classStudentsData.length === 0) || (gradesLoading && classGradesData.length === 0 && studentIds.length > 0);
+  const error = studentsError || gradesError;
+  const refetch = async () => {
+    await Promise.all([refetchStudents(), refetchGrades()]);
+  };
+
+  // Determine each subject's exam date (from recorded grades date, or template created_at)
+  const subjectExamDates = useMemo(() => {
+    const map = new Map<string, string>();
+    subjects.forEach(subj => {
+      let resolvedDate = '';
+      for (const st of students) {
+        const list = Array.isArray(st.grades) ? st.grades : [];
+        const match = list.find((g: any) =>
+          (g.exam_template_id === subj.id || (!g.exam_template_id && g.subject === subj.subject && g.term === folderName)) &&
+          g.date
+        );
+        if (match?.date) {
+          resolvedDate = String(match.date).slice(0, 10);
+          break;
+        }
+      }
+      if (!resolvedDate && subj.created_at) {
+        resolvedDate = String(subj.created_at).slice(0, 10);
+      }
+      if (resolvedDate) {
+        map.set(subj.id, resolvedDate);
+      }
+    });
+    return map;
+  }, [subjects, students, folderName]);
+
+  const uniqueExamDates = useMemo(() => {
+    return Array.from(new Set(subjectExamDates.values())).filter(Boolean);
+  }, [subjectExamDates]);
+
+  // Fetch attendance records for the exam dates so absent/present status appears when no grade was entered
+  const { data: attendanceRecords = [] } = useQuery({
+    queryKey: ['card-matrix-attendance', classId, uniqueExamDates, user?.schoolId],
+    queryFn: async () => {
+      if (!user?.schoolId || !classId || uniqueExamDates.length === 0) return [];
+      const { data, error: attErr } = await supabase
+        .from('attendance')
+        .select('student_id, date, status')
+        .eq('school_id', user.schoolId)
+        .eq('class_id', classId)
+        .in('date', uniqueExamDates);
+      if (attErr) return [];
+      return data || [];
+    },
+    enabled: isOpen && !!(user?.schoolId && classId) && uniqueExamDates.length > 0,
+  });
+
+  const attendanceMap = useMemo(() => {
+    const map = new Map<string, string>();
+    attendanceRecords.forEach((rec: any) => {
+      if (rec.student_id && rec.date) {
+        map.set(`${rec.student_id}_${String(rec.date).slice(0, 10)}`, rec.status);
+      }
+    });
+    return map;
+  }, [attendanceRecords]);
 
   // Check if any subjects are numeric to calculate totals
   const hasNumericSubjects = useMemo(() => {
@@ -112,6 +193,7 @@ export function CardGradesExportModal({
 
       let totalNumericScore = 0;
       let hasAnyNumericGrade = false;
+      let hasAnyAbsent = false;
 
       const subjectScores = subjects.map(subj => {
         const gradeRecord = studentGradesList.find((g: any) =>
@@ -120,8 +202,15 @@ export function CardGradesExportModal({
         );
 
         const rawScore = gradeRecord ? String(gradeRecord.score).trim() : '';
+        const examDate = subjectExamDates.get(subj.id) || '';
+        const attendanceStatus = examDate ? (attendanceMap.get(`${student.id}_${examDate}`) || null) : null;
+        const absent = isAbsentScore(rawScore) || (rawScore === '' && attendanceStatus === 'absent');
 
-        if (subj.score_type !== 'text' && rawScore !== '') {
+        if (absent) {
+          hasAnyAbsent = true;
+        }
+
+        if (subj.score_type !== 'text' && rawScore !== '' && !absent) {
           const num = Number(rawScore);
           if (!isNaN(num)) {
             totalNumericScore += num;
@@ -134,7 +223,9 @@ export function CardGradesExportModal({
           subjectName: subj.subject,
           scoreType: subj.score_type || 'text',
           maxScore: subj.max_score || 100,
-          score: rawScore || '-',
+          score: absent ? 'غائب' : rawScore,
+          isAbsent: absent,
+          attendanceStatus,
         };
       });
 
@@ -142,7 +233,7 @@ export function CardGradesExportModal({
         ? Math.round((totalNumericScore / totalMaxScore) * 100)
         : null;
 
-      let generalEvaluation = '-';
+      let generalEvaluation = hasAnyAbsent ? 'غائب' : 'لم يُرصد';
       if (percentage !== null) {
         if (percentage >= 90) generalEvaluation = 'ممتاز';
         else if (percentage >= 80) generalEvaluation = 'جيد جداً';
@@ -155,329 +246,96 @@ export function CardGradesExportModal({
         id: student.id,
         name: student.name,
         subjectScores,
-        totalNumericScore: hasAnyNumericGrade ? totalNumericScore : '-',
-        percentage: percentage !== null ? `${percentage}%` : '-',
+        totalNumericScore: hasAnyNumericGrade ? totalNumericScore : (hasAnyAbsent ? 'غائب' : 'لم يُرصد'),
+        percentage: percentage !== null ? `${percentage}%` : (hasAnyAbsent ? 'غائب' : 'لم يُرصد'),
         generalEvaluation,
       };
     });
-  }, [students, subjects, folderName, hasNumericSubjects, totalMaxScore]);
+  }, [students, subjects, folderName, hasNumericSubjects, totalMaxScore, subjectExamDates, attendanceMap]);
 
-  // Export to Excel / CSV with UTF-8 BOM
-  const handleExportExcel = () => {
-    if (matrixData.length === 0) {
-      toast.error('لا توجد بيانات لتصديرها');
-      return;
-    }
-
-    const headers = [
-      'م',
-      'اسم الطالب',
-      ...subjects.map(s => s.score_type === 'text' ? s.subject : `${s.subject} (${s.max_score || 100})`),
-      ...(hasNumericSubjects && showTotals ? ['المجموع', 'الدرجة الكلية'] : []),
-      ...(hasNumericSubjects && showPercentage ? ['النسبة المئوية', 'التقدير العام'] : []),
-    ];
-
-    const rows = matrixData.map((row, idx) => {
-      const subjectVals = row.subjectScores.map(s => s.score);
-      return [
-        idx + 1,
-        `"${row.name.replace(/"/g, '""')}"`,
-        ...subjectVals.map(v => `"${v}"`),
-        ...(hasNumericSubjects && showTotals ? [row.totalNumericScore, totalMaxScore] : []),
-        ...(hasNumericSubjects && showPercentage ? [row.percentage, `"${row.generalEvaluation}"`] : []),
-      ].join(',');
-    });
-
-    const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `كشف_درجات_${folderName}_${className}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-    toast.success('تم تصدير ملف الإكسل بنجاح 📊');
-  };
-
-  // 100% Identical Wysiwyg Vector Print with Full Cairo Font and Multi-page Support
-  const handlePrintPdf = () => {
+  // Direct A4 Landscape PDF download without opening browser print dialog
+  const handleExportPdf = async () => {
     const reportElement = document.getElementById('card-grades-printable-doc');
     if (!reportElement) {
-      toast.error('تعذر إيجاد مستند الطباعة');
+      toast.error('تعذر العثور على الكشف لتصديره');
       return;
     }
 
-    // Grab all stylesheets and font links from main document
-    const headStyles = Array.from(document.head.querySelectorAll('style, link[rel="stylesheet"]'))
-      .map((el) => el.outerHTML)
-      .join('\n');
-
-    // Create an iframe with real viewport dimensions so the browser print engine computes multi-page pagination accurately
-    const iframe = document.createElement('iframe');
-    iframe.id = 'grades-print-frame';
-    iframe.style.position = 'fixed';
-    iframe.style.top = '0';
-    iframe.style.left = '0';
-    iframe.style.width = '100vw';
-    iframe.style.height = '100vh';
-    iframe.style.zIndex = '-999999';
-    iframe.style.opacity = '0';
-    iframe.style.border = 'none';
-    iframe.style.pointerEvents = 'none';
-    document.body.appendChild(iframe);
-
-    const doc = iframe.contentWindow?.document;
-    if (!doc) return;
-
-    const paperSizeCss = `${pageSize.toUpperCase()} ${orientation}`;
-    const pageMargin = pageSize === 'a1' ? '12mm 15mm' : pageSize === 'a3' ? '10mm 12mm' : '8mm 10mm';
-
-    doc.open();
-    doc.write(`
-      <!DOCTYPE html>
-      <html dir="rtl" lang="ar">
-      <head>
-        <meta charset="utf-8">
-        <title>كشف درجات - ${folderName} - ${className}</title>
-        <link rel="preconnect" href="https://fonts.googleapis.com">
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-        <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
-        ${headStyles}
-        <style>
-          @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&display=swap');
-          
-          * {
-            -webkit-print-color-adjust: exact !important;
-            print-color-adjust: exact !important;
-            color-adjust: exact !important;
-            box-sizing: border-box !important;
-            font-family: 'Cairo', 'Segoe UI', Tahoma, Arial, sans-serif !important;
-          }
-          
-          @page {
-            size: ${paperSizeCss};
-            margin: ${pageMargin};
-          }
-          
-          html, body, .print-wrapper, #card-grades-printable-doc {
-            background-color: #ffffff !important;
-            color: #0f172a !important;
-            direction: rtl;
-            margin: 0 !important;
-            padding: 0 !important;
-            width: 100% !important;
-            max-width: 100% !important;
-            height: auto !important;
-            min-height: auto !important;
-            max-height: none !important;
-            overflow: visible !important;
-            overflow-x: visible !important;
-            overflow-y: visible !important;
-            position: static !important;
-            font-family: 'Cairo', 'Segoe UI', Tahoma, Arial, sans-serif !important;
-            -webkit-font-smoothing: antialiased;
-          }
-
-          #card-grades-printable-doc {
-            border: none !important;
-            box-shadow: none !important;
-            border-radius: 0 !important;
-          }
-
-          /* Ensure table repeats header on new pages & cleanly breaks rows across pages */
-          table {
-            display: table !important;
-            border-collapse: collapse !important;
-            border-spacing: 0 !important;
-            width: 100% !important;
-            page-break-inside: auto !important;
-            break-inside: auto !important;
-            font-family: 'Cairo', sans-serif !important;
-          }
-          
-          thead {
-            display: table-header-group !important;
-            break-inside: avoid !important;
-            page-break-inside: avoid !important;
-          }
-          
-          tbody {
-            display: table-row-group !important;
-          }
-          
-          tr {
-            display: table-row !important;
-            page-break-inside: avoid !important;
-            break-inside: avoid !important;
-            page-break-after: auto !important;
-            break-after: auto !important;
-          }
-          
-          th, td {
-            border: 1.5px solid #94a3b8 !important;
-            padding: 6px 8px !important;
-            text-align: center;
-            page-break-inside: avoid !important;
-            break-inside: avoid !important;
-          }
-
-          th {
-            background-color: #1e293b !important;
-            color: #ffffff !important;
-            font-weight: 900 !important;
-            border: 1.5px solid #475569 !important;
-          }
-
-          th, th *, thead tr th div, thead tr th span {
-            color: #ffffff !important;
-            -webkit-print-color-adjust: exact !important;
-            print-color-adjust: exact !important;
-          }
-
-          .th-subject-name {
-            color: #ffffff !important;
-            font-weight: 900 !important;
-            font-size: 13px !important;
-            line-height: 1.3 !important;
-            display: block !important;
-          }
-
-          .th-subject-score {
-            color: #93c5fd !important;
-            font-weight: 700 !important;
-            font-size: 11px !important;
-            display: block !important;
-          }
-
-          .student-name-cell {
-            text-align: right !important;
-            font-weight: 800 !important;
-            color: #0f172a !important;
-            padding-right: 12px !important;
-          }
-
-          .bg-zebra {
-            background-color: #f8fafc !important;
-          }
-
-          .total-header {
-            background-color: #312e81 !important;
-            color: #ffffff !important;
-          }
-
-          .total-cell {
-            background-color: #eef2ff !important;
-            color: #1e1b4b !important;
-            font-weight: 900 !important;
-          }
-
-          .pct-cell {
-            color: #4338ca !important;
-            font-weight: 900 !important;
-          }
-
-          .badge-excellent {
-            background-color: #d1fae5 !important;
-            color: #065f46 !important;
-            font-weight: 800 !important;
-            padding: 2px 8px !important;
-            border-radius: 6px !important;
-            display: inline-block;
-          }
-
-          .badge-very-good {
-            background-color: #dbeafe !important;
-            color: #1e40af !important;
-            font-weight: 800 !important;
-            padding: 2px 8px !important;
-            border-radius: 6px !important;
-            display: inline-block;
-          }
-
-          .badge-good {
-            background-color: #fef3c7 !important;
-            color: #92400e !important;
-            font-weight: 800 !important;
-            padding: 2px 8px !important;
-            border-radius: 6px !important;
-            display: inline-block;
-          }
-
-          .badge-pass {
-            background-color: #ecfdf5 !important;
-            color: #047857 !important;
-            font-weight: 800 !important;
-            padding: 2px 8px !important;
-            border-radius: 6px !important;
-            display: inline-block;
-          }
-
-          .badge-fail {
-            background-color: #ffe4e6 !important;
-            color: #be123c !important;
-            font-weight: 800 !important;
-            padding: 2px 8px !important;
-            border-radius: 6px !important;
-            display: inline-block;
-          }
-
-          .signatures-block {
-            margin-top: 24px !important;
-            padding-top: 16px !important;
-            border-top: 2px solid #cbd5e1 !important;
-            display: flex !important;
-            justify-content: space-around !important;
-            text-align: center !important;
-            page-break-inside: avoid !important;
-            break-inside: avoid !important;
-          }
-          
-          .sig-col {
-            width: 30%;
-            text-align: center;
-          }
-
-          .sig-line {
-            margin-top: 40px;
-            border-bottom: 1.5px dashed #94a3b8;
-            width: 80%;
-            margin-left: auto;
-            margin-right: auto;
-          }
-        </style>
-      </head>
-      <body>
-        <div class="print-wrapper">
-          ${reportElement.innerHTML}
-        </div>
-      </body>
-      </html>
-    `);
-    doc.close();
-
-    const triggerPrint = () => {
-      try {
-        iframe.contentWindow?.focus();
-        iframe.contentWindow?.print();
-      } catch (err) {
-        console.error('Print error:', err);
-      } finally {
-        setTimeout(() => {
-          if (document.body.contains(iframe)) {
-            document.body.removeChild(iframe);
-          }
-        }, 5000);
+    setIsExportingPdf(true);
+    try {
+      if (document.fonts && document.fonts.ready) {
+        await document.fonts.ready;
       }
-    };
 
-    if (doc.fonts && doc.fonts.ready) {
-      doc.fonts.ready.then(() => {
-        setTimeout(triggerPrint, 400);
+      const canvas = await html2canvas(reportElement, {
+        scale: 2,
+        useCORS: true,
+        backgroundColor: '#ffffff',
+        logging: false,
       });
-    } else {
-      setTimeout(triggerPrint, 1200);
+
+      const pdf = new jsPDF({
+        orientation: 'landscape',
+        unit: 'mm',
+        format: 'a4',
+      });
+
+      const pageWidth = pdf.internal.pageSize.getWidth(); // 297mm
+      const pageHeight = pdf.internal.pageSize.getHeight(); // 210mm
+      const margin = 8;
+      const contentWidth = pageWidth - margin * 2;
+      const contentHeight = pageHeight - margin * 2;
+      const imgTotalHeightMm = (canvas.height * contentWidth) / canvas.width;
+
+      if (imgTotalHeightMm <= contentHeight) {
+        const imgData = canvas.toDataURL('image/png');
+        pdf.addImage(imgData, 'PNG', margin, margin, contentWidth, imgTotalHeightMm);
+      } else {
+        const pxPerPage = Math.floor((contentHeight * canvas.width) / contentWidth);
+        let offsetY = 0;
+        let pageIndex = 0;
+
+        while (offsetY < canvas.height) {
+          const sliceHeightPx = Math.min(pxPerPage, canvas.height - offsetY);
+          const pageCanvas = document.createElement('canvas');
+          pageCanvas.width = canvas.width;
+          pageCanvas.height = sliceHeightPx;
+          const ctx = pageCanvas.getContext('2d');
+          if (ctx) {
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
+            ctx.drawImage(
+              canvas,
+              0,
+              offsetY,
+              canvas.width,
+              sliceHeightPx,
+              0,
+              0,
+              canvas.width,
+              sliceHeightPx,
+            );
+          }
+
+          if (pageIndex > 0) {
+            pdf.addPage();
+          }
+          const sliceHeightMm = (sliceHeightPx * contentWidth) / canvas.width;
+          pdf.addImage(pageCanvas.toDataURL('image/png'), 'PNG', margin, margin, contentWidth, sliceHeightMm);
+
+          offsetY += sliceHeightPx;
+          pageIndex += 1;
+        }
+      }
+
+      const safeFileName = `كشف_درجات_${folderName}_${className}.pdf`.replace(/[/\\?%*:|"<>]/g, '_');
+      pdf.save(safeFileName);
+      toast.success('تم تحميل ملف PDF بنجاح 📄');
+    } catch (err) {
+      console.error('PDF export error:', err);
+      toast.error('حدث خطأ أثناء إنشاء ملف PDF');
+    } finally {
+      setIsExportingPdf(false);
     }
   };
 
@@ -493,7 +351,7 @@ export function CardGradesExportModal({
         <div className="p-5 sm:p-6 bg-white border-b border-slate-200 flex flex-col md:flex-row md:items-center justify-between gap-4 shrink-0 shadow-xs">
           <div className="flex items-center gap-3.5">
             <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0 shadow-inner">
-              <FileSpreadsheet className="w-6 h-6" />
+              <FileDown className="w-6 h-6" />
             </div>
             <div>
               <div className="flex items-center gap-2">
@@ -504,10 +362,7 @@ export function CardGradesExportModal({
               </div>
               <div className="flex items-center gap-2 mt-1 flex-wrap">
                 <span className="text-xs text-slate-400 font-bold">
-                  {className} • {subjects.length} مواد دراسية • {students.length} طالب
-                </span>
-                <span className="text-[11px] font-bold text-indigo-700 bg-indigo-50 px-2.5 py-0.5 rounded-md border border-indigo-100">
-                  💡 للحفظ كـ PDF: اختر &quot;حفظ بتنسيق PDF&quot; من نافذة الطباعة بجودة متجهة 100%
+                  {className} • {subjects.length} مواد دراسية • {students.length} طالب • A4 أفقي
                 </span>
               </div>
             </div>
@@ -516,74 +371,28 @@ export function CardGradesExportModal({
           {/* Action Buttons */}
           <div className="flex items-center gap-2.5 flex-wrap justify-end">
             <Button
-              onClick={handleExportExcel}
-              variant="outline"
-              className="h-11 px-4 rounded-xl border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 font-black text-xs gap-2 transition-all shadow-xs"
-            >
-              <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
-              تصدير Excel (CSV)
-            </Button>
-
-            <Button
-              onClick={handlePrintPdf}
+              onClick={handleExportPdf}
+              disabled={isExportingPdf || isLoading || students.length === 0}
               className="h-11 px-5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-black text-xs gap-2 shadow-md transition-all"
             >
-              <Printer className="w-4 h-4" />
-              حفظ PDF / طباعة الكشف
+              {isExportingPdf ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  جاري تصدير PDF...
+                </>
+              ) : (
+                <>
+                  <FileDown className="w-4 h-4" />
+                  تصدير كـ PDF
+                </>
+              )}
             </Button>
           </div>
         </div>
 
         {/* Settings Bar */}
-        <div className="px-6 py-3.5 bg-slate-100/90 border-b border-slate-200 flex items-center justify-between gap-4 flex-wrap text-xs font-bold text-slate-600 shrink-0">
+        <div className="px-6 py-3 bg-slate-100/90 border-b border-slate-200 flex items-center justify-between gap-4 flex-wrap text-xs font-bold text-slate-600 shrink-0">
           <div className="flex items-center gap-5 flex-wrap">
-            {/* Paper Size */}
-            <div className="flex items-center gap-2">
-              <span className="text-slate-400 font-black">حجم الورق:</span>
-              <div className="flex bg-white rounded-xl p-1 border border-slate-200 shadow-2xs">
-                {(['a4', 'a3', 'a1'] as const).map(sz => (
-                  <button
-                    key={sz}
-                    type="button"
-                    onClick={() => setPageSize(sz)}
-                    className={cn(
-                      'px-3 py-1 rounded-lg text-xs font-black transition-all uppercase',
-                      pageSize === sz ? 'bg-indigo-600 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'
-                    )}
-                  >
-                    {sz.toUpperCase()}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Orientation */}
-            <div className="flex items-center gap-2">
-              <span className="text-slate-400 font-black">الاتجاه:</span>
-              <div className="flex bg-white rounded-xl p-1 border border-slate-200 shadow-2xs">
-                <button
-                  type="button"
-                  onClick={() => setOrientation('landscape')}
-                  className={cn(
-                    'px-3 py-1 rounded-lg text-xs font-black transition-all',
-                    orientation === 'landscape' ? 'bg-indigo-600 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'
-                  )}
-                >
-                  عرضي (Landscape)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setOrientation('portrait')}
-                  className={cn(
-                    'px-3 py-1 rounded-lg text-xs font-black transition-all',
-                    orientation === 'portrait' ? 'bg-indigo-600 text-white shadow-2xs' : 'text-slate-600 hover:text-slate-900'
-                  )}
-                >
-                  طولي (Portrait)
-                </button>
-              </div>
-            </div>
-
             {/* Toggle options */}
             <div className="flex items-center gap-2">
               <Switch checked={showSchoolHeader} onCheckedChange={setShowSchoolHeader} id="hdr" />
@@ -624,10 +433,7 @@ export function CardGradesExportModal({
             {/* The Exact Printable Container */}
             <div
               id="card-grades-printable-doc"
-              className={cn(
-                'bg-white rounded-2xl shadow-xl p-6 sm:p-8 text-slate-900 mx-auto transition-all border border-slate-200',
-                orientation === 'landscape' ? 'w-full max-w-[1100px]' : 'w-full max-w-[850px]'
-              )}
+              className="bg-white rounded-2xl shadow-xl p-6 sm:p-8 text-slate-900 mx-auto transition-all border border-slate-200 w-full max-w-[1100px]"
               style={{ fontFamily: "'Cairo', 'Segoe UI', Tahoma, sans-serif" }}
             >
               {/* Header */}
@@ -738,7 +544,8 @@ export function CardGradesExportModal({
                       </td>
                       {row.subjectScores.map(scoreItem => {
                         let badgeClass = '';
-                        if (scoreItem.score === 'ممتاز') badgeClass = 'badge-excellent';
+                        if (scoreItem.isAbsent) badgeClass = 'badge-absent';
+                        else if (scoreItem.score === 'ممتاز') badgeClass = 'badge-excellent';
                         else if (scoreItem.score === 'جيد جداً') badgeClass = 'badge-very-good';
                         else if (scoreItem.score === 'جيد') badgeClass = 'badge-good';
                         else if (scoreItem.score === 'مجتاز') badgeClass = 'badge-pass';
@@ -749,9 +556,51 @@ export function CardGradesExportModal({
                             key={scoreItem.subjectId}
                             style={{ padding: '6px', textAlign: 'center', border: '1.5px solid #94a3b8' }}
                           >
-                            <span className={badgeClass}>
-                              {scoreItem.score}
-                            </span>
+                            {scoreItem.isAbsent ? (
+                              <span
+                                className="badge-absent"
+                                style={{
+                                  backgroundColor: '#ffe4e6',
+                                  color: '#be123c',
+                                  fontWeight: 800,
+                                  padding: '2px 8px',
+                                  borderRadius: '6px',
+                                  display: 'inline-block',
+                                }}
+                              >
+                                غائب
+                              </span>
+                            ) : scoreItem.score === '' ? (
+                              <span
+                                className="badge-ungraded"
+                                style={{
+                                  color: '#64748b',
+                                  fontWeight: 700,
+                                  fontSize: '10.5px',
+                                  display: 'inline-block',
+                                  lineHeight: 1.25,
+                                }}
+                              >
+                                لم يُرصد
+                                {(scoreItem.attendanceStatus === 'present' || scoreItem.attendanceStatus === 'late') && (
+                                  <span
+                                    className="attendance-sub"
+                                    style={{
+                                      display: 'block',
+                                      fontSize: '9px',
+                                      color: '#059669',
+                                      fontWeight: 800,
+                                    }}
+                                  >
+                                    (حاضر)
+                                  </span>
+                                )}
+                              </span>
+                            ) : (
+                              <span className={badgeClass}>
+                                {scoreItem.score}
+                              </span>
+                            )}
                           </td>
                         );
                       })}
@@ -771,7 +620,9 @@ export function CardGradesExportModal({
                                 row.generalEvaluation === 'ممتاز' ? 'badge-excellent' :
                                 row.generalEvaluation === 'جيد جداً' ? 'badge-very-good' :
                                 row.generalEvaluation === 'جيد' ? 'badge-good' :
-                                row.generalEvaluation === 'مقبول' ? 'badge-pass' : ''
+                                row.generalEvaluation === 'مقبول' ? 'badge-pass' :
+                                row.generalEvaluation === 'غائب' ? 'badge-absent' :
+                                row.generalEvaluation === 'لم يُرصد' ? 'badge-ungraded' : ''
                               )}
                             >
                               {row.generalEvaluation}

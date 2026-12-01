@@ -1,8 +1,9 @@
 import React from 'react';
 import type { UseFormReturn } from 'react-hook-form';
-import { Loader2 } from 'lucide-react';
+import { Loader2, ShieldCheck, Timer, Lock } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { Switch } from '@/components/ui/switch';
 import { cn } from '@/lib/utils';
 import type { ExamFormData } from './types';
 
@@ -24,6 +25,9 @@ export function FormField({ label, error, children }: { label: string; error?: s
 
 export default function ExamSettingsStep({ form, onSubmit, isSubmitting }: ExamSettingsStepProps) {
   const currentLanguage = form.watch('language');
+  const questionTimeLimit = form.watch('question_time_limit_seconds');
+  const preventBacktracking = form.watch('prevent_backtracking');
+  const hasPerQuestionTimer = questionTimeLimit !== null && questionTimeLimit !== undefined && Number(questionTimeLimit) > 0;
 
   return (
     <div className="bg-white border border-slate-100 rounded-[28px] p-6 space-y-5">
@@ -120,6 +124,102 @@ export default function ExamSettingsStep({ form, onSubmit, isSubmitting }: ExamS
             className="w-full rounded-2xl border border-slate-200 bg-slate-50 focus:bg-white px-4 py-3 text-sm font-medium text-right resize-none outline-none focus:border-violet-400 transition-colors"
           />
         </FormField>
+
+        {/* Anti-Book-Cheating Settings */}
+        <div className="bg-slate-50/80 border border-slate-200/80 rounded-2xl p-4 space-y-4">
+          <div className="flex items-center gap-2 text-slate-800">
+            <ShieldCheck className="w-4 h-4 text-violet-600 shrink-0" />
+            <h4 className="text-xs font-black">إعدادات مكافحة الغش (الحد من البحث في الكتاب)</h4>
+          </div>
+
+          {/* Per-question timer */}
+          <div className="space-y-2.5 bg-white border border-slate-100 rounded-2xl p-3.5">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Timer className="w-4 h-4 text-violet-600 shrink-0" />
+                <div>
+                  <p className="text-xs font-black text-slate-800">مؤقت زمني لكل سؤال</p>
+                  <p className="text-[11px] font-bold text-slate-400">
+                    ينتقل الاختبار للسؤال التالي تلقائياً فور انتهاء الوقت المحدد للسؤال
+                  </p>
+                </div>
+              </div>
+              <Switch
+                checked={hasPerQuestionTimer}
+                onCheckedChange={(checked) => {
+                  if (checked) {
+                    form.setValue('question_time_limit_seconds', 45, { shouldValidate: true });
+                    form.setValue('prevent_backtracking', true);
+                  } else {
+                    form.setValue('question_time_limit_seconds', null, { shouldValidate: true });
+                  }
+                }}
+              />
+            </div>
+
+            {hasPerQuestionTimer && (
+              <div className="pt-2 border-t border-slate-100 space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {[30, 45, 60, 90, 120].map((secs) => (
+                    <button
+                      key={secs}
+                      type="button"
+                      onClick={() => form.setValue('question_time_limit_seconds', secs, { shouldValidate: true })}
+                      className={cn(
+                        'px-3 py-1.5 rounded-xl text-xs font-black border transition-all',
+                        Number(questionTimeLimit) === secs
+                          ? 'bg-violet-600 border-violet-600 text-white'
+                          : 'bg-slate-50 border-slate-200 text-slate-600 hover:border-violet-300',
+                      )}
+                    >
+                      {secs} ثانية
+                    </button>
+                  ))}
+                  <div className="flex items-center gap-1.5 mr-auto">
+                    <Input
+                      type="number"
+                      min={10}
+                      max={600}
+                      value={questionTimeLimit ?? ''}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        form.setValue('question_time_limit_seconds', raw === '' ? null : Number(raw), { shouldValidate: true });
+                      }}
+                      className="w-24 h-8 rounded-xl text-xs font-black text-center"
+                      aria-label="مدة السؤال بالثواني"
+                    />
+                    <span className="text-[11px] font-bold text-slate-500">ثانية</span>
+                  </div>
+                </div>
+                {form.formState.errors.question_time_limit_seconds?.message && (
+                  <p className="text-xs text-rose-500 font-bold">
+                    {form.formState.errors.question_time_limit_seconds.message}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Prevent backtracking */}
+          <div className="flex items-center justify-between gap-3 bg-white border border-slate-100 rounded-2xl p-3.5">
+            <div className="flex items-center gap-2">
+              <Lock className="w-4 h-4 text-violet-600 shrink-0" />
+              <div>
+                <p className="text-xs font-black text-slate-800">منع الرجوع للأسئلة السابقة</p>
+                <p className="text-[11px] font-bold text-slate-400">
+                  {hasPerQuestionTimer
+                    ? 'مفعّل تلقائياً مع مؤقت السؤال لمنع العودة للأسئلة المنتهية'
+                    : 'يعرض سؤالاً واحداً في المرة ولا يسمح بالرجوع بعد الانتقال'}
+                </p>
+              </div>
+            </div>
+            <Switch
+              checked={hasPerQuestionTimer || !!preventBacktracking}
+              disabled={hasPerQuestionTimer}
+              onCheckedChange={(checked) => form.setValue('prevent_backtracking', checked)}
+            />
+          </div>
+        </div>
         <div className="flex justify-end pt-2">
           <Button
             type="submit"

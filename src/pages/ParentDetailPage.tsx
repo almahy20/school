@@ -95,7 +95,7 @@ export default function ParentDetailPage() {
       <div className="flex flex-col gap-12 max-w-[1400px] mx-auto text-right pb-28 md:pb-24 animate-in fade-in slide-in-from-bottom-4 duration-700 px-4 md:px-0" dir="rtl">
         
         <QueryStateHandler
-          loading={parentLoading}
+          loading={parentLoading && !parent}
           error={parentError}
           data={parent}
           onRetry={refetchParent}

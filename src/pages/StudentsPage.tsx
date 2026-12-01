@@ -1,8 +1,11 @@
 import { useState, useMemo, useEffect, useRef } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { useSessionState } from '@/hooks/useSessionState';
 import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/components/ui/use-toast';
 import { useStudents, useDeleteStudent, useAddStudent, useUpdateStudent, useAllClasses } from '@/hooks/queries';
+import { fetchChildFullDetails } from '@/hooks/queries/useParentDashboard';
+import { DEFAULT_STALE_TIME } from '@/lib/queryClient';
 import DataPagination from '@/components/ui/DataPagination';
 import { useNavigate } from 'react-router-dom';
 import { 
@@ -125,8 +128,40 @@ export default function StudentsPage() {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, [filterOpen]);
 
+  const queryClient = useQueryClient();
+
+  // التحميل الاستباقي لكود صفحة التفاصيل أثناء الخمول
+  useEffect(() => {
+    const preload = () => {
+      import('./StudentDetailPage');
+    };
+    if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+      (window as any).requestIdleCallback(preload);
+    } else {
+      setTimeout(preload, 1000);
+    }
+  }, []);
+
+  const handlePrefetchStudent = (student: any) => {
+    import('./StudentDetailPage');
+    if (!student?.id) return;
+    if (!user?.schoolId && !user?.isSuperAdmin) return;
+    if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+
+    void queryClient.prefetchQuery({
+      queryKey: ['child-full-details', student.id],
+      queryFn: () => fetchChildFullDetails({
+        studentId: student.id,
+        schoolId: user.schoolId,
+        queryClient,
+      }),
+      staleTime: DEFAULT_STALE_TIME,
+    });
+  };
+
   const handleShowDetail = (student: any) => {
-    navigate(`/students/${student.id}`);
+    handlePrefetchStudent(student);
+    navigate(`/students/${student.id}`, { state: { student } });
   };
 
   const handleDeleteStudent = async (id: string) => {
@@ -272,7 +307,12 @@ export default function StudentsPage() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
                   {students.map(s => (
-                    <StudentCard key={s.id} student={s as any} onClick={() => handleShowDetail(s)} />
+                    <StudentCard 
+                      key={s.id} 
+                      student={s as any} 
+                      onClick={() => handleShowDetail(s)} 
+                      onPrefetch={() => handlePrefetchStudent(s)}
+                    />
                   ))}
                 </div>
 
@@ -333,7 +373,7 @@ export default function StudentsPage() {
   );
 }
 
-function StudentCard({ student, onClick }: { student: any; onClick: () => void }) {
+function StudentCard({ student, onClick, onPrefetch }: { student: any; onClick: () => void; onPrefetch?: () => void }) {
   const hasPhone = Boolean(student.parent_phone && String(student.parent_phone).trim().length > 0);
   const isLinkedToParent = Boolean(
     (Array.isArray(student.student_parents) && student.student_parents.length > 0) ||
@@ -344,6 +384,8 @@ function StudentCard({ student, onClick }: { student: any; onClick: () => void }
     <div 
       className="group bg-white rounded-3xl border border-slate-100 shadow-sm hover:shadow-xl overflow-hidden hover:-translate-y-1 transition-all duration-300 text-right cursor-pointer" 
       onClick={onClick}
+      onMouseEnter={onPrefetch}
+      onTouchStart={onPrefetch}
     >
       <div className="p-6 flex flex-col gap-4">
         {/* Header: avatar + phone status badge */}

@@ -44,6 +44,46 @@ async function invokeAdminUsers(body: object) {
   });
 }
 
+export async function fetchAllTeachers(user: { schoolId?: string | null; isSuperAdmin?: boolean }): Promise<Teacher[]> {
+  let rolesQuery = (supabase.from('user_roles') as any)
+    .select('user_id, id, approval_status, role, school_id')
+    .eq('role', 'teacher');
+
+  let profsQuery = supabase
+    .from('profiles')
+    .select('id, full_name, phone, email, school_id, created_at')
+    .order('full_name');
+
+  if (!user?.isSuperAdmin && user?.schoolId) {
+    rolesQuery = rolesQuery.eq('school_id', user.schoolId);
+    profsQuery = profsQuery.eq('school_id', user.schoolId);
+  }
+
+  // ✅ FIX: Run user_roles and profiles in parallel (Zero Waterfall)
+  const [{ data: userRoles, error: rolesError }, { data: profiles, error: profileError }] = await Promise.all([
+    rolesQuery,
+    profsQuery,
+  ]);
+
+  if (rolesError) throw rolesError;
+  if (profileError) throw profileError;
+  if (!userRoles || userRoles.length === 0) return [];
+
+  const userRolesMap = new Map<string, any>();
+  userRoles.forEach((ur: any) => userRolesMap.set(ur.user_id, ur));
+
+  return (profiles || [])
+    .filter((p: any) => userRolesMap.has(p.id))
+    .map((profile: any) => {
+      const roleRecord = userRolesMap.get(profile.id);
+      return {
+        ...profile,
+        approval_status: roleRecord?.approval_status || 'approved',
+        user_role_id: roleRecord?.id,
+      };
+    }) as Teacher[];
+}
+
 // ─── useAllTeachers Hook (Single fetch cached in React Query) ────────────────
 export function useAllTeachers(options?: { enabled?: boolean }) {
   const { user, session } = useAuth();
@@ -51,49 +91,10 @@ export function useAllTeachers(options?: { enabled?: boolean }) {
 
   return useQuery({
     queryKey,
-    queryFn: async (): Promise<Teacher[]> => {
-      let rolesQuery = (supabase.from('user_roles') as any)
-        .select('user_id, id, approval_status, role, school_id')
-        .eq('role', 'teacher');
-
-      let profsQuery = supabase
-        .from('profiles')
-        .select('id, full_name, phone, email, school_id, created_at')
-        .order('full_name');
-
-      if (!user?.isSuperAdmin && user?.schoolId) {
-        rolesQuery = rolesQuery.eq('school_id', user.schoolId);
-        profsQuery = profsQuery.eq('school_id', user.schoolId);
-      }
-
-      // ✅ FIX: Run user_roles and profiles in parallel (Zero Waterfall)
-      const [{ data: userRoles, error: rolesError }, { data: profiles, error: profileError }] = await Promise.all([
-        rolesQuery,
-        profsQuery,
-      ]);
-
-      if (rolesError) throw rolesError;
-      if (profileError) throw profileError;
-      if (!userRoles || userRoles.length === 0) return [];
-
-      const userRolesMap = new Map<string, any>();
-      userRoles.forEach((ur: any) => userRolesMap.set(ur.user_id, ur));
-
-      return (profiles || [])
-        .filter((p: any) => userRolesMap.has(p.id))
-        .map((profile: any) => {
-          const roleRecord = userRolesMap.get(profile.id);
-          return {
-            ...profile,
-            approval_status: roleRecord?.approval_status || 'approved',
-            user_role_id: roleRecord?.id,
-          };
-        }) as Teacher[];
-    },
+    queryFn: () => fetchAllTeachers(user!),
     enabled: (options?.enabled ?? true) && !!(session && (user?.schoolId || user?.isSuperAdmin)),
     placeholderData: keepPreviousData,
-    staleTime: 60 * 1000,
-    gcTime: 60 * 60 * 1000,
+    staleTime: 3 * 60 * 1000,
     refetchOnWindowFocus: false,
     retry: 2,
     retryDelay: (attemptIndex) => Math.min(500 * 2 ** attemptIndex, 5000),
@@ -227,7 +228,6 @@ export function useTeacherDetailStats(id: string | undefined | null) {
     enabled: !!session && !!(id && user?.schoolId),
     placeholderData: (previousData) => previousData ?? queryClient.getQueryData(queryKey),
     staleTime: 5 * 60 * 1000,
-    gcTime: 24 * 60 * 60 * 1000,
     refetchOnMount: false,
     refetchOnWindowFocus: false,
   });

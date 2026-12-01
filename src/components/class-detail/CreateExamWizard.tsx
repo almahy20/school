@@ -17,6 +17,10 @@ import {
   examSchema,
   emptyQuestion,
   makeKey,
+  getCleanMcqOptions,
+  MIN_MCQ_OPTIONS,
+  OPTION_LETTERS_AR,
+  OPTION_LETTERS_EN,
   type ExamFormData,
   type LocalQuestion,
   type WizardStep,
@@ -51,22 +55,25 @@ export default function CreateExamWizard({ classId, className, onBack, editExam 
   useEffect(() => {
     if (existingQuestions.length > 0) {
       setQuestions(existingQuestions.map(q => {
-        const rawOpts = Array.isArray(q.options)
-          ? q.options.map(o => typeof o === 'string' ? o.trim() : String(o || ''))
-          : (q.question_type === 'multiple_choice' ? ['', '', '', ''] : []);
+        const parsedOpts = Array.isArray(q.options)
+          ? q.options.map(o => typeof o === 'string' ? o.trim() : String(o || '')).filter(Boolean)
+          : [];
+        const rawOpts = q.question_type === 'multiple_choice'
+          ? (parsedOpts.length > 0 ? parsedOpts : ['', '', '', ''])
+          : parsedOpts;
 
         let resolvedCorrect = (q.correct_answer || '').trim();
 
         if (q.question_type === 'multiple_choice' && rawOpts.length > 0) {
-          const oi = ['0', '1', '2', '3'].indexOf(resolvedCorrect);
+          const oi = ['0', '1', '2', '3', '4', '5'].indexOf(resolvedCorrect);
           if (oi !== -1 && rawOpts[oi]) {
             resolvedCorrect = rawOpts[oi];
           } else {
-            const letterIdx = ['أ', 'ب', 'ج', 'د'].indexOf(resolvedCorrect);
+            const letterIdx = OPTION_LETTERS_AR.indexOf(resolvedCorrect);
             if (letterIdx !== -1 && rawOpts[letterIdx]) {
               resolvedCorrect = rawOpts[letterIdx];
             } else {
-              const enLetterIdx = ['a', 'b', 'c', 'd'].indexOf(resolvedCorrect.toLowerCase());
+              const enLetterIdx = OPTION_LETTERS_EN.map(l => l.toLowerCase()).indexOf(resolvedCorrect.toLowerCase());
               if (enLetterIdx !== -1 && rawOpts[enLetterIdx]) {
                 resolvedCorrect = rawOpts[enLetterIdx];
               } else {
@@ -98,6 +105,8 @@ export default function CreateExamWizard({ classId, className, onBack, editExam 
       available_until:  editExam?.available_until ? new Date(editExam.available_until).toISOString().slice(0, 16) : '',
       language:         (editExam?.language as 'ar' | 'en') || 'ar',
       instructions:     editExam?.instructions || '',
+      question_time_limit_seconds: editExam?.question_time_limit_seconds ?? null,
+      prevent_backtracking:        editExam?.prevent_backtracking ?? false,
     },
   });
 
@@ -106,9 +115,12 @@ export default function CreateExamWizard({ classId, className, onBack, editExam 
   // ── Step 1: Save exam info ─────────────────────────────────────────────────
   const handleSaveInfo = form.handleSubmit(async (data) => {
     try {
+      const qLimit = data.question_time_limit_seconds ?? null;
       const payload = {
         ...data,
         available_until: data.available_until ? new Date(data.available_until).toISOString() : null,
+        question_time_limit_seconds: qLimit,
+        prevent_backtracking: qLimit ? true : !!data.prevent_backtracking,
       };
 
       if (examId) {
@@ -136,12 +148,14 @@ export default function CreateExamWizard({ classId, className, onBack, editExam 
         return;
       }
       if (q.question_type === 'multiple_choice') {
-        if (q.options.some(o => !o.trim())) {
-          toast.error(`السؤال ${i + 1}: جميع الخيارات مطلوبة`);
+        const filledOptions = getCleanMcqOptions(q.options);
+        if (filledOptions.length < MIN_MCQ_OPTIONS) {
+          toast.error(`السؤال ${i + 1}: يجب كتابة خيارين على الأقل`);
           return;
         }
-        if (!q.correct_answer) {
-          toast.error(`السؤال ${i + 1}: يجب تحديد الإجابة الصحيحة`);
+        const trimmedCorrect = q.correct_answer.trim();
+        if (!trimmedCorrect || !filledOptions.some(o => o.toLowerCase() === trimmedCorrect.toLowerCase())) {
+          toast.error(`السؤال ${i + 1}: يجب تحديد الإجابة الصحيحة من الخيارات المكتوبة`);
           return;
         }
       }
@@ -158,7 +172,11 @@ export default function CreateExamWizard({ classId, className, onBack, editExam 
           id:             q.id,
           question_type:  q.question_type,
           question_text:  q.question_text,
-          options:        (q.question_type === 'multiple_choice' || q.question_type === 'fill_blank') ? q.options : null,
+          options:        q.question_type === 'multiple_choice'
+            ? getCleanMcqOptions(q.options)
+            : q.question_type === 'fill_blank'
+              ? q.options
+              : null,
           correct_answer: q.correct_answer,
           order_index:    i,
         })),

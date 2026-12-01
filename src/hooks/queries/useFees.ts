@@ -38,7 +38,6 @@ export function useTermFees(term?: string) {
     enabled: !!(session && user?.schoolId && term),
     placeholderData: keepPreviousData,
     staleTime: 3 * 60 * 1000,
-    gcTime: 30 * 60 * 1000,
     refetchOnMount: false,
     refetchOnWindowFocus: false,
   });

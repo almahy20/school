@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react';
-import { useParams, useNavigate } from 'react-router-dom';
+import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import { useToast } from '@/components/ui/use-toast';
 import { useAuth } from '@/contexts/AuthContext';
 import { 
@@ -51,8 +51,11 @@ export default function StudentDetailPage() {
   const [gradesView, setGradesView] = useState<'folders' | 'list'>('folders');
   const [selectedGradesFolder, setSelectedGradesFolder] = useState<string>('');
 
+  const location = useLocation();
+  const passedStudent = (location.state as any)?.student;
+
   const { data: fullData, isLoading, error, refetch } = useChildFullDetails(id);
-  const student = fullData;
+  const student = fullData || passedStudent;
   const grades = useMemo(() => fullData?.grades || [], [fullData]);
   const attendance = useMemo(() => fullData?.attendance || [], [fullData]);
   const curriculumSubjects = useMemo(() => fullData?.curriculum || [], [fullData]);
@@ -219,8 +222,8 @@ export default function StudentDetailPage() {
           )}
         </header>
 
-        {/* ── Query wrapper ── */}
-        <QueryStateHandler loading={isLoading} error={error} data={student} onRetry={refetch} loadingMessage="جاري تحميل سجل الطالب...">
+        {/* ── Query wrapper (لا يعطل الشاشة إذا كانت بيانات الطالب متوفرة من الكاش) ── */}
+        <QueryStateHandler loading={isLoading && !student} error={error} data={student} onRetry={refetch} loadingMessage="جاري تحميل سجل الطالب...">
 
           {/* ── Tabs ── */}
           <div className="flex items-center gap-2 overflow-x-auto hide-scrollbar pb-1">

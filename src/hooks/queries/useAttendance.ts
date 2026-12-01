@@ -1,6 +1,8 @@
+import { useMemo } from 'react';
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
+import { useClassStudents } from './useStudents';
 
 // ─── Student Attendance ───────────────────────────────────────────────────────
 
@@ -14,21 +16,13 @@ export interface AttendanceRecord {
 
 export function useClassAttendance(classId: string | null, date: string) {
   const { user, session } = useAuth();
-  const queryKey = ['attendance', 'class', classId, date, user?.schoolId];
-  
-  return useQuery({
+  const classStudentsQuery = useClassStudents(classId);
+  const queryKey = ['attendance', 'records', classId, date, user?.schoolId];
+
+  const recordsQuery = useQuery({
     queryKey,
     queryFn: async () => {
       if (!user?.schoolId || !classId) return [];
-
-      const { data: students, error: sError } = await supabase
-        .from('students')
-        .select('id, name')
-        .eq('school_id', user.schoolId)
-        .eq('class_id', classId)
-        .order('name');
-      if (sError) throw sError;
-      if (!students?.length) return [];
 
       const { data: records, error: rError } = await supabase
         .from('attendance')
@@ -37,20 +31,37 @@ export function useClassAttendance(classId: string | null, date: string) {
         .eq('class_id', classId)
         .eq('date', date);
       if (rError) throw rError;
-
-      return students.map(s => {
-        const record = records?.find(r => r.student_id === s.id);
-        return { 
-          studentId: s.id, 
-          studentName: s.name, 
-          status: (record?.status as any) || null 
-        };
-      }) as AttendanceRecord[];
+      return records || [];
     },
     enabled: !!(session && user?.schoolId && classId),
     placeholderData: keepPreviousData,
     staleTime: 2 * 60 * 1000,
   });
+
+  const data = useMemo<AttendanceRecord[]>(() => {
+    const students = classStudentsQuery.data || [];
+    if (!students.length) return [];
+    const records = recordsQuery.data || [];
+    const statusByStudent = new Map<string, string>();
+    records.forEach((r: any) => statusByStudent.set(r.student_id, r.status));
+
+    return students.map((s) => ({
+      studentId: s.id,
+      studentName: s.name,
+      status: (statusByStudent.get(s.id) as any) || null,
+    }));
+  }, [classStudentsQuery.data, recordsQuery.data]);
+
+  return {
+    ...recordsQuery,
+    data,
+    isLoading: classStudentsQuery.isLoading && !(classStudentsQuery.data?.length),
+    isFetching: classStudentsQuery.isFetching || recordsQuery.isFetching,
+    error: classStudentsQuery.error || recordsQuery.error,
+    refetch: async () => {
+      await Promise.all([classStudentsQuery.refetch(), recordsQuery.refetch()]);
+    },
+  };
 }
 
 export function useUpsertAttendance() {
@@ -109,24 +120,26 @@ export function useUpsertAttendance() {
     onMutate: async (newRecords) => {
       if (newRecords.length === 0) return;
       const { class_id, date } = newRecords[0];
-      const queryKey = ['attendance', 'class', class_id, date];
+      const queryKey = ['attendance', 'records', class_id, date];
 
       await queryClient.cancelQueries({ queryKey });
-      const previousData = queryClient.getQueryData(queryKey);
+      const previousQueries = queryClient.getQueriesData({ queryKey });
 
-      queryClient.setQueryData(queryKey, (old: any) => {
-        if (!old) return old;
-        return old.map((s: any) => {
-          const record = newRecords.find(r => r.student_id === s.studentId);
-          return record ? { ...s, status: record.status } : s;
-        });
+      queryClient.setQueriesData({ queryKey }, (old: any) => {
+        const existing: any[] = Array.isArray(old) ? old : [];
+        const map = new Map<string, any>();
+        existing.forEach((r) => map.set(r.student_id, r));
+        newRecords.forEach((r) => map.set(r.student_id, { ...(map.get(r.student_id) || {}), student_id: r.student_id, status: r.status }));
+        return Array.from(map.values());
       });
 
-      return { previousData, queryKey };
+      return { previousQueries };
     },
-    onError: (err, newRecords, context) => {
-      if (context?.previousData) {
-        queryClient.setQueryData(context.queryKey, context.previousData);
+    onError: (_err, _newRecords, context) => {
+      if (context?.previousQueries) {
+        context.previousQueries.forEach(([key, val]) => {
+          queryClient.setQueryData(key, val);
+        });
       }
     },
     onSettled: (data, error, variables) => {
@@ -169,7 +182,6 @@ export function useStudentAttendance(studentId: string | null) {
     enabled: !!(session && studentId && (user?.schoolId || user?.isSuperAdmin)),
     placeholderData: keepPreviousData,
     staleTime: 30 * 60 * 1000,
-    gcTime: 60 * 60 * 1000,
   });
 }
 
@@ -229,8 +241,7 @@ export function useTeacherAttendance(date: string) {
       }) as TeacherAttendanceRecord[];
     },
     enabled: !!(session && user?.schoolId && date),
-    staleTime: 2 * 60 * 1000, 
-    gcTime: 60 * 60 * 1000,
+    staleTime: 2 * 60 * 1000,
     placeholderData: keepPreviousData,
   });
 }

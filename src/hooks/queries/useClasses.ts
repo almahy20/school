@@ -16,24 +16,25 @@ export interface Class {
   created_at: string;
 }
 
+export async function fetchAllClasses(user: Pick<AppUser, 'schoolId' | 'isSuperAdmin'>): Promise<Class[]> {
+  if (!user?.isSuperAdmin && !user?.schoolId) return [];
+  let q = supabase.from('classes').select('id, name, grade_level, school_id, teacher_id, curriculum_id, created_at');
+  if (!user.isSuperAdmin && user.schoolId) q = q.eq('school_id', user.schoolId);
+  const { data, error } = await q.order('name');
+  if (error) throw error;
+  return (data || []) as Class[];
+}
+
 export function useAllClasses() {
   const { user, session } = useAuth();
   const queryKey = ['classes', 'all', user?.schoolId, user?.isSuperAdmin, user?.role, user?.id];
-  
+
   return useQuery({
     queryKey,
-    queryFn: async (): Promise<Class[]> => {
-      if (!user?.isSuperAdmin && !user?.schoolId) return [];
-      let q = supabase.from('classes').select('id, name, grade_level, school_id, teacher_id, curriculum_id, created_at');
-      if (!user.isSuperAdmin && user.schoolId) q = q.eq('school_id', user.schoolId);
-      const { data, error } = await q.order('name');
-      if (error) throw error;
-      return (data || []) as Class[];
-    },
+    queryFn: () => fetchAllClasses(user!),
     enabled: !!(session && (user?.schoolId || user?.isSuperAdmin)),
     placeholderData: keepPreviousData,
-    staleTime: 60 * 1000,
-    gcTime: 60 * 60 * 1000,
+    staleTime: 3 * 60 * 1000,
   });
 }
 
@@ -116,7 +117,6 @@ export function useClass(id: string | undefined | null) {
     },
     enabled: !!id && !!(user?.schoolId || user?.isSuperAdmin),
     staleTime: 3 * 60 * 1000,
-    gcTime: 15 * 60 * 1000,
   });
 }
 
@@ -275,7 +275,6 @@ export function useClassStudentCounts() {
     enabled: !!(session && (user?.schoolId || user?.isSuperAdmin)),
     placeholderData: (previousData) => previousData ?? queryClient.getQueryData(queryKey),
     staleTime: 5 * 60 * 1000,
-    gcTime: 24 * 60 * 60 * 1000,
     refetchOnWindowFocus: false,
   });
 }
