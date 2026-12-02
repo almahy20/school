@@ -75,6 +75,39 @@ export function buildTableHtml(headers: string[], rows: (string | number)[][]): 
 }
 
 /**
+ * يفحص إن كان canvas الناتج من الالتقاط فارغًا فعليًا (أبعاد صفرية أو أبيض
+ * بالكامل) حتى لا تُكتب ملفات PDF بيضاء بصمت. يُصغّر الـ canvas إلى مسبار
+ * 64×64 ويقرأ بيانات البكسل؛ وإن تعذّرت القراءة (بيئة بلا رسم فعلي)
+ * يُفترض أن المحتوى موجود.
+ */
+export function canvasHasContent(canvas: HTMLCanvasElement | null | undefined): boolean {
+  if (!canvas) return false;
+  if (!(canvas.width > 0) || !(canvas.height > 0)) return false;
+
+  try {
+    const probe = document.createElement('canvas');
+    probe.width = 64;
+    probe.height = 64;
+    const ctx = probe.getContext && probe.getContext('2d');
+    if (!ctx || typeof ctx.drawImage !== 'function' || typeof ctx.getImageData !== 'function') {
+      return true;
+    }
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, 64, 64);
+    ctx.drawImage(canvas, 0, 0, canvas.width, canvas.height, 0, 0, 64, 64);
+    const { data } = ctx.getImageData(0, 0, 64, 64);
+    for (let i = 0; i < data.length; i += 4) {
+      // أي بكسل أدكن من الأبيض النقي يعني وجود حبر (نص/حدود/رأس)
+      if (data[i] < 250 || data[i + 1] < 250 || data[i + 2] < 250) return true;
+    }
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+/**
  * يلتقط عنصر HTML كصورة PNG عالية الدقة ويدرجه في PDF (A4) مع ترقيم
  * تلقائي للصفحات، ثم يرجع الـ PDF كـ Blob جاهز للإضافة داخل أرشيف ZIP.
  */
@@ -91,6 +124,11 @@ export async function renderElementToPdfBlob(
     }
   }
 
+  // إتاحة إطارين للرسم حتى يكتمل تخطيط العنصر المُلحق حديثًا
+  if (typeof requestAnimationFrame === 'function') {
+    await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  }
+
   const docWidth = element.scrollWidth || 1200;
   const docHeight = element.scrollHeight || 800;
 
@@ -105,26 +143,60 @@ export async function renderElementToPdfBlob(
       border: 'none',
       borderRadius: '0',
       boxShadow: 'none',
+      // الحاوية مركونة خارج الشاشة (left:-10000px) — تنسخ html-to-image
+      // الأنماط المحسوبة إلى النسخة، فبدون هذه الإزاحة تُرسم النسخة خارج
+      // viewBox وتأتي الصفحات بيضاء. إعادة التموضع ترسمها عند 0,0.
+      position: 'relative',
+      left: '0',
+      top: '0',
+      transform: 'none',
     },
   };
+
+  async function captureViaHtml2Canvas(): Promise<HTMLCanvasElement> {
+    const { default: html2canvasFallback } = await import('html2canvas');
+    return html2canvasFallback(element, {
+      scale: pixelRatioToUse,
+      useCORS: true,
+      backgroundColor: '#ffffff',
+      logging: false,
+      width: docWidth,
+      windowWidth: docWidth,
+      onclone: (_doc: Document, clonedEl: HTMLElement) => {
+        if (clonedEl !== element) {
+          clonedEl.style.position = 'relative';
+          clonedEl.style.left = '0';
+          clonedEl.style.top = '0';
+          clonedEl.style.transform = 'none';
+        }
+      },
+    });
+  }
 
   let canvas: HTMLCanvasElement;
   try {
     canvas = await toCanvas(element, captureOptions);
+    if (!canvasHasContent(canvas)) {
+      // التقاط أبيض (عنصر خارج الشاشة لم يُرسم داخل viewBox) — المحاولة بـ
+      // skipFonts ثم الرسّام البديل
+      const retry = await toCanvas(element, { ...captureOptions, skipFonts: true });
+      if (canvasHasContent(retry)) {
+        canvas = retry;
+      } else {
+        canvas = await captureViaHtml2Canvas();
+      }
+    }
   } catch {
     try {
       canvas = await toCanvas(element, { ...captureOptions, skipFonts: true });
+      if (!canvasHasContent(canvas)) canvas = await captureViaHtml2Canvas();
     } catch {
-      const { default: html2canvasFallback } = await import('html2canvas');
-      canvas = await html2canvasFallback(element, {
-        scale: pixelRatioToUse,
-        useCORS: true,
-        backgroundColor: '#ffffff',
-        logging: false,
-        width: docWidth,
-        windowWidth: docWidth,
-      });
+      canvas = await captureViaHtml2Canvas();
     }
+  }
+
+  if (!canvasHasContent(canvas)) {
+    throw new Error('فشل التقاط محتوى كشف التصدير (النتيجة فارغة/بيضاء) — يرجى إعادة المحاولة');
   }
 
   const pdf = new jsPDF({ orientation, unit: 'mm', format: 'a4' });

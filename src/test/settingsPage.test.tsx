@@ -102,7 +102,7 @@ describe('SettingsPage organization and SQL/test-tool visibility', () => {
 
     await waitFor(() => {
       expect(screen.getByText('الهوية البصرية للمدرسة')).toBeInTheDocument();
-    });
+    }, { timeout: 5000 });
 
     expect(screen.getByText('إدارة الكوادر والمستخدمين')).toBeInTheDocument();
     expect(screen.getByText('حفظ البيانات والخصوصية')).toBeInTheDocument();

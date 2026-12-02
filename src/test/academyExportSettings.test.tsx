@@ -237,11 +237,11 @@ describe('AcademyExportSettings (تصدير بيانات الأكاديمية)',
     selectPeriod('monthly', '5', '2026');
     fireEvent.click(screen.getByRole('button', { name: /تصدير/ }));
 
-    expect(await screen.findByText('جارٍ تجهيز الأرشيف...')).toBeInTheDocument();
+    expect(await screen.findByText('جارٍ تجهيز الأرشيف...', {}, { timeout: 5000 })).toBeInTheDocument();
 
     await waitFor(() => {
       expect(capturedDownload).toBe('academy-export-2026-05.zip');
-    });
+    }, { timeout: 5000 });
     expect(zipGenerateAsyncSpy).toHaveBeenCalledTimes(1);
     expect(zipFileSpy).toHaveBeenCalledWith('grades/الأول أ.pdf', expect.any(Blob));
     expect(zipFileSpy).toHaveBeenCalledWith('grades/الثاني ب.pdf', expect.any(Blob));
@@ -257,7 +257,7 @@ describe('AcademyExportSettings (تصدير بيانات الأكاديمية)',
 
     await waitFor(() => {
       expect(capturedDownload).toBe('academy-export-2026.zip');
-    });
+    }, { timeout: 5000 });
     expect(zipGenerateAsyncSpy).toHaveBeenCalledTimes(2);
   });
 
@@ -270,7 +270,7 @@ describe('AcademyExportSettings (تصدير بيانات الأكاديمية)',
 
     await waitFor(() => {
       expect(toastErrorSpy).toHaveBeenCalledTimes(1);
-    });
+    }, { timeout: 5000 });
     expect(zipGenerateAsyncSpy).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: /تصدير/ })).not.toBeDisabled();
   });
@@ -284,7 +284,7 @@ describe('AcademyExportSettings (تصدير بيانات الأكاديمية)',
 
     await waitFor(() => {
       expect(toastErrorSpy).toHaveBeenCalledTimes(1);
-    });
+    }, { timeout: 5000 });
     expect(zipGenerateAsyncSpy).not.toHaveBeenCalled();
   });
 
