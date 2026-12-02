@@ -18,6 +18,7 @@ import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 
 const SchoolBrandingSettings = lazy(() => import('@/components/admin/SchoolBrandingSettings'));
+const AcademyExportSettings = lazy(() => import('@/components/admin/AcademyExportSettings'));
 
 export default function SettingsPage() {
   const { signOut, user } = useAuth();
@@ -178,6 +179,10 @@ export default function SettingsPage() {
 
               <Suspense fallback={<div className="h-44 rounded-2xl sm:rounded-3xl bg-white border border-slate-100 animate-pulse" />}>
                 <SchoolBrandingSettings />
+              </Suspense>
+
+              <Suspense fallback={<div className="h-44 rounded-2xl sm:rounded-3xl bg-white border border-slate-100 animate-pulse" />}>
+                <AcademyExportSettings />
               </Suspense>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

@@ -1,0 +1,361 @@
+import JSZip from 'jszip';
+import type { SupabaseClient } from '@supabase/supabase-js';
+import { renderSheetToPdfBlob } from './renderPdf';
+
+// ────────────────────────────────────────────────────────────────────────────
+// تجميع أرشيف "تصدير بيانات الأكاديمية": ZIP يحوي PDFs
+//   grades/<اسم-الفصل>.pdf — كشف درجات لكل فصل
+//   statistics.pdf          — إحصائيات الأكاديمية
+//   students-roster.pdf     — كشف شامل للطلاب وأولياء أمورهم
+// ────────────────────────────────────────────────────────────────────────────
+
+export type ExportPeriod = 'monthly' | 'yearly';
+
+export interface ExportIncludes {
+  grades: boolean;
+  statistics: boolean;
+  roster: boolean;
+}
+
+export interface ExportAcademyArchiveOptions {
+  supabase: SupabaseClient;
+  schoolId: string;
+  period: ExportPeriod;
+  month?: number;
+  year: number;
+  includes: ExportIncludes;
+}
+
+export interface ExportAcademyArchiveResult {
+  blob: Blob;
+  fileName: string;
+}
+
+interface ExportClassRow {
+  id: string;
+  name: string;
+}
+
+interface ExportStudentRow {
+  id: string;
+  name: string;
+  class_id: string | null;
+  parent_phone: string | null;
+  classes?: { name: string } | null;
+}
+
+interface ExportGradeRow {
+  student_id: string;
+  score: string | null;
+  subject: string | null;
+  term: string | null;
+  date: string | null;
+}
+
+interface ExportAttendanceRow {
+  student_id: string;
+  status: string | null;
+  date: string | null;
+}
+
+interface ExportData {
+  classes: ExportClassRow[];
+  students: ExportStudentRow[];
+  parentNamesByStudent: Map<string, string>;
+  parentPhonesByStudent: Map<string, string>;
+  grades: ExportGradeRow[];
+  attendance: ExportAttendanceRow[];
+  teacherCount: number;
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function sanitizeFileName(name: string): string {
+  return String(name).replace(/[/\\?%*:|"<>]/g, '_').trim() || 'فصل';
+}
+
+function resolvePeriod(period: ExportPeriod, month: number | undefined, year: number) {
+  if (period === 'monthly') {
+    if (!month || month < 1 || month > 12) {
+      throw new Error('يرجى اختيار شهر صحيح للتصدير الشهري');
+    }
+    const lastDay = new Date(year, month, 0).getDate();
+    return {
+      startDate: `${year}-${pad2(month)}-01`,
+      endDate: `${year}-${pad2(month)}-${pad2(lastDay)}`,
+      fileName: `academy-export-${year}-${pad2(month)}.zip`,
+      label: `تقرير شهر ${month} / ${year}`,
+    };
+  }
+  return {
+    startDate: `${year}-01-01`,
+    endDate: `${year}-12-31`,
+    fileName: `academy-export-${year}.zip`,
+    label: `تقرير العام ${year}`,
+  };
+}
+
+// ─── جلب البيانات (متوازٍ) ─────────────────────────────────────────────────
+
+export async function fetchExportData(
+  supabase: SupabaseClient,
+  schoolId: string,
+  startDate: string,
+  endDate: string,
+): Promise<ExportData> {
+  const [classesRes, studentsRes, gradesRes, attendanceRes, teachersRes] = await Promise.all([
+    supabase
+      .from('classes')
+      .select('id, name, grade_level, school_id, teacher_id')
+      .eq('school_id', schoolId)
+      .order('name'),
+    supabase
+      .from('students')
+      .select('id, name, class_id, parent_phone, classes(name)')
+      .eq('school_id', schoolId)
+      .order('name'),
+    supabase
+      .from('grades')
+      .select('student_id, score, subject, term, date')
+      .eq('school_id', schoolId)
+      .gte('date', startDate)
+      .lte('date', endDate),
+    supabase
+      .from('attendance')
+      .select('student_id, status, date')
+      .eq('school_id', schoolId)
+      .gte('date', startDate)
+      .lte('date', endDate),
+    supabase
+      .from('profiles')
+      .select('id', { count: 'exact', head: true })
+      .eq('school_id', schoolId)
+      .eq('role', 'teacher'),
+  ]);
+
+  const classesErr = classesRes.error || studentsRes.error || gradesRes.error || attendanceRes.error;
+  if (classesErr) {
+    throw new Error((classesErr as { message?: string }).message || 'فشل تحميل بيانات الأكاديمية');
+  }
+
+  const classes = (classesRes.data || []) as ExportClassRow[];
+  const students = (studentsRes.data || []) as ExportStudentRow[];
+  const grades = (gradesRes.data || []) as ExportGradeRow[];
+  const attendance = (attendanceRes.data || []) as ExportAttendanceRow[];
+  const teacherCount = teachersRes.count || 0;
+
+  // روابط أولياء الأمور ثم ملفاتهم الشخصية
+  const studentIds = students.map((s) => s.id);
+  const parentNamesByStudent = new Map<string, string>();
+  const parentPhonesByStudent = new Map<string, string>();
+
+  if (studentIds.length > 0) {
+    const linksRes = await supabase
+      .from('student_parents')
+      .select('student_id, parent_id')
+      .in('student_id', studentIds);
+    const links = (linksRes.data || []) as { student_id: string; parent_id: string }[];
+
+    const parentIds = Array.from(new Set(links.map((l) => l.parent_id))).filter(Boolean);
+    const parentsById = new Map<string, { full_name: string | null; phone: string | null }>();
+
+    if (parentIds.length > 0) {
+      const profilesRes = await supabase
+        .from('profiles')
+        .select('id, full_name, phone')
+        .in('id', parentIds);
+      if (profilesRes.error) {
+        throw new Error((profilesRes.error as { message?: string }).message || 'فشل تحميل بيانات أولياء الأمور');
+      }
+      (profilesRes.data || []).forEach((p: any) => {
+        parentsById.set(p.id, { full_name: p.full_name, phone: p.phone });
+      });
+    }
+
+    links.forEach((l) => {
+      const profile = parentsById.get(l.parent_id);
+      if (profile?.full_name) parentNamesByStudent.set(l.student_id, profile.full_name);
+      if (profile?.phone) parentPhonesByStudent.set(l.student_id, profile.phone);
+    });
+  }
+
+  return {
+    classes,
+    students,
+    parentNamesByStudent,
+    parentPhonesByStudent,
+    grades,
+    attendance,
+    teacherCount,
+  };
+}
+
+// ─── مساعدات إحصائية ───────────────────────────────────────────────────────
+
+function isNumeric(value: string | null | undefined): value is string {
+  if (!value) return false;
+  return !Number.isNaN(Number(String(value).trim()));
+}
+
+function classAttendanceRate(attendance: ExportAttendanceRow[], studentIds: Set<string>): string {
+  let present = 0;
+  let absent = 0;
+  attendance.forEach((a) => {
+    if (!studentIds.has(a.student_id)) return;
+    if (a.status === 'present') present += 1;
+    else if (a.status === 'absent') absent += 1;
+  });
+  if (present + absent === 0) return '—';
+  return `${Math.round((present / (present + absent)) * 100)}%`;
+}
+
+function classAverageGrade(grades: ExportGradeRow[], studentIds: Set<string>): string {
+  const numeric = grades.filter(
+    (g) => studentIds.has(g.student_id) && isNumeric(g.score),
+  );
+  if (numeric.length === 0) return '—';
+  const avg = numeric.reduce((acc, g) => acc + Number(String(g.score).trim()), 0) / numeric.length;
+  return avg.toFixed(1);
+}
+
+// ─── بناة ملفات PDF ─────────────────────────────────────────────────────────
+
+async function buildClassGradesPdf(
+  cls: ExportClassRow,
+  students: ExportStudentRow[],
+  data: ExportData,
+  periodLabel: string,
+): Promise<Blob> {
+  const classStudentIds = new Set(students.map((s) => s.id));
+  const classGrades = data.grades.filter((g) => classStudentIds.has(g.student_id));
+
+  const subjects = Array.from(new Set(classGrades.map((g) => g.subject).filter(Boolean))) as string[];
+
+  const headers = ['م', 'اسم الطالب', ...(subjects.length > 0 ? subjects : ['الدرجات']), 'المجموع'];
+  const rows = students.map((student, idx) => {
+    const studentGrades = classGrades.filter((g) => g.student_id === student.id);
+
+    const subjectCells = subjects.length > 0
+      ? subjects.map((subject) => {
+          const scores = studentGrades
+            .filter((g) => g.subject === subject)
+            .map((g) => String(g.score ?? '—'));
+          return scores.length > 0 ? scores.join(' / ') : '—';
+        })
+      : [studentGrades.length > 0 ? 'مرصودة' : 'لم تُرصد'];
+
+    const total = studentGrades.reduce(
+      (acc, g) => (isNumeric(g.score) ? acc + Number(String(g.score).trim()) : acc),
+      0,
+    );
+
+    return [idx + 1, student.name, ...subjectCells, studentGrades.length > 0 ? total : '—'];
+  });
+
+  const widthPx = Math.max(1000, 420 + subjects.length * 110);
+
+  return renderSheetToPdfBlob({
+    title: `كشف درجات فصل: ${cls.name}`,
+    subtitle: `${periodLabel} — عدد الطلاب: ${students.length}`,
+    headers,
+    rows,
+    widthPx,
+    orientation: 'landscape',
+  });
+}
+
+async function buildStatisticsPdf(data: ExportData, periodLabel: string): Promise<Blob> {
+  const allStudentIds = new Set(data.students.map((s) => s.id));
+  const overallAttendance = classAttendanceRate(data.attendance, allStudentIds);
+  const overallAverage = classAverageGrade(data.grades, allStudentIds);
+
+  const perClassRows = data.classes.map((cls) => {
+    const classStudentIds = new Set(
+      data.students.filter((s) => s.class_id === cls.id).map((s) => s.id),
+    );
+    return [
+      cls.name,
+      classStudentIds.size,
+      classAverageGrade(data.grades, classStudentIds),
+      classAttendanceRate(data.attendance, classStudentIds),
+    ];
+  });
+
+  const headers = ['م', 'البند', 'القيمة'];
+  const rows: (string | number)[][] = [
+    ['عدد الطلاب', data.students.length],
+    ['عدد الفصول', data.classes.length],
+    ['عدد المعلمين', data.teacherCount],
+    ['معدل الحضور (الفترة)', overallAttendance],
+    ['متوسط الدرجات (الفترة)', overallAverage],
+    ...perClassRows.map((r) => [
+      `فصل: ${r[0]}`,
+      `الطلاب: ${r[1]} | متوسط الدرجات: ${r[2]} | معدل الحضور: ${r[3]}`,
+    ]),
+  ];
+
+  return renderSheetToPdfBlob({
+    title: 'إحصائيات الأكاديمية',
+    subtitle: periodLabel,
+    headers,
+    rows: rows.map((r, i) => [i + 1, ...r]),
+    widthPx: 820,
+    orientation: 'portrait',
+  });
+}
+
+async function buildStudentsRosterPdf(data: ExportData, periodLabel: string): Promise<Blob> {
+  const classNameById = new Map(data.classes.map((c) => [c.id, c.name] as const));
+
+  const rows = data.students.map((student, idx) => [
+    idx + 1,
+    student.name,
+    student.classes?.name || (student.class_id ? classNameById.get(student.class_id) || '—' : 'بدون فصل'),
+    data.parentNamesByStudent.get(student.id) || '—',
+    data.parentPhonesByStudent.get(student.id) || student.parent_phone || '—',
+  ]);
+
+  return renderSheetToPdfBlob({
+    title: 'كشف شامل بكل الطلاب وأولياء أمورهم',
+    subtitle: `${periodLabel} — عدد الطلاب: ${data.students.length}`,
+    headers: ['م', 'اسم الطالب', 'الفصل', 'اسم ولي الأمر', 'رقم ولي الأمر'],
+    rows,
+    widthPx: 900,
+    orientation: 'portrait',
+  });
+}
+
+// ─── التجميع النهائي للـ ZIP ───────────────────────────────────────────────
+
+export async function exportAcademyArchive(
+  options: ExportAcademyArchiveOptions,
+): Promise<ExportAcademyArchiveResult> {
+  const { supabase, schoolId, period, month, year, includes } = options;
+  const { startDate, endDate, fileName, label } = resolvePeriod(period, month, year);
+
+  const data = await fetchExportData(supabase, schoolId, startDate, endDate);
+
+  const zip = new JSZip();
+
+  if (includes.grades) {
+    for (const cls of data.classes) {
+      const students = data.students.filter((s) => s.class_id === cls.id);
+      if (students.length === 0) continue;
+      const blob = await buildClassGradesPdf(cls, students, data, label);
+      zip.file(`grades/${sanitizeFileName(cls.name)}.pdf`, blob);
+    }
+  }
+
+  if (includes.statistics) {
+    zip.file('statistics.pdf', await buildStatisticsPdf(data, label));
+  }
+
+  if (includes.roster) {
+    zip.file('students-roster.pdf', await buildStudentsRosterPdf(data, label));
+  }
+
+  const blob = await zip.generateAsync({ type: 'blob' });
+  return { blob, fileName };
+}
