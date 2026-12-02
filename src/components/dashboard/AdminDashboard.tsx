@@ -1,10 +1,11 @@
 import { memo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { useAdminDashboardSummary } from '@/hooks/queries';
 import { formatDisplayDate } from '@/lib/date-utils';
 import { 
   Users, School, CalendarCheck, Wallet, Activity, 
-  MessageSquare, UserCheck, Calendar, Target
+  MessageSquare, UserCheck, Calendar
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -14,6 +15,7 @@ import { RegistrationLinksCard } from './RegistrationLinksCard';
 
 export const AdminDashboard = memo(function AdminDashboard() {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const { data: summary, isLoading: summaryLoading } = useAdminDashboardSummary();
   const stats = summary?.stats;
   const activities = summary?.activities || [];
@@ -22,31 +24,30 @@ export const AdminDashboard = memo(function AdminDashboard() {
   const userName = user?.fullName ? user.fullName.split(' ')[0] : 'أدمن';
 
   return (
-    <div className="flex flex-col gap-6 md:gap-8 lg:gap-10 max-w-[1400px] xl:max-w-[1500px] mx-auto text-right px-4 md:px-0 pb-28 md:pb-12">
-      <header className="bg-gradient-to-l from-slate-900 via-slate-800 to-slate-900 p-6 sm:p-8 md:p-12 rounded-3xl md:rounded-[48px] text-white shadow-2xl relative overflow-hidden group">
+    <div className="flex flex-col gap-5 sm:gap-6 max-w-[1400px] xl:max-w-[1500px] mx-auto text-right px-2 sm:px-0 pb-24 md:pb-12">
+      <header className="bg-gradient-to-l from-slate-900 via-slate-800 to-slate-900 p-5 sm:p-7 rounded-2xl sm:rounded-3xl text-white shadow-lg relative overflow-hidden group">
         <div className="absolute top-0 right-0 w-full h-full bg-[radial-gradient(circle_at_top_right,rgba(99,102,241,0.15),transparent)] pointer-events-none" />
-        {/* Removed external image dependency for better performance */}
         
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-8">
-          <div className="flex items-center gap-6 text-right">
-            <div className="w-16 h-16 md:w-20 md:h-20 rounded-[28px] bg-white flex items-center justify-center shadow-2xl rotate-3 group-hover:rotate-0 transition-all duration-500 shrink-0">
-               <School className="w-8 h-8 md:w-10 md:h-10 text-slate-900" />
+        <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-5">
+          <div className="flex items-center gap-4 text-right min-w-0">
+            <div className="w-12 h-12 sm:w-16 sm:h-16 rounded-2xl bg-white flex items-center justify-center shadow-lg shrink-0">
+               <School className="w-6 h-6 sm:w-8 sm:h-8 text-slate-900" />
             </div>
-            <div className="space-y-2">
-               <h1 className="text-2xl md:text-4xl font-black tracking-tight leading-tight">مرحباً، {userName}</h1>
-               <p className="text-white/50 text-xs md:text-base font-medium leading-relaxed max-w-2xl">
+            <div className="space-y-1 min-w-0">
+               <h1 className="text-xl sm:text-3xl font-black tracking-tight leading-snug">مرحباً، {userName}</h1>
+               <p className="text-white/60 text-xs sm:text-sm font-medium leading-relaxed max-w-2xl">
                  نظرة عامة شاملة على أداء المدرسة اليوم. تابع التحصيل المالي، حضور الطلاب، ونشاط الكادر التعليمي.
                </p>
             </div>
           </div>
           
-          <div className="flex items-center gap-4 px-8 py-5 rounded-[32px] bg-white/5 border border-white/10 backdrop-blur-xl relative z-10 group hover:scale-105 transition-all w-full md:w-auto">
-             <div className="w-12 h-12 rounded-2xl bg-white/10 flex items-center justify-center text-white/50 group-hover:text-white transition-colors shrink-0">
-               <Calendar className="w-6 h-6" />
+          <div className="flex items-center gap-3 px-4 py-3 sm:px-5 sm:py-3.5 rounded-2xl bg-white/5 border border-white/10 backdrop-blur-xl relative z-10 w-full md:w-auto shrink-0">
+             <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center text-white/60 shrink-0">
+               <Calendar className="w-5 h-5" />
              </div>
              <div className="min-w-0">
-               <p className="text-[10px] font-black text-white/30 uppercase tracking-widest leading-none mb-2 text-right">تاريخ اليوم</p>
-               <p className="text-lg md:text-xl font-black text-white leading-none text-right truncate">
+               <p className="text-[10px] font-black text-white/40 uppercase tracking-widest leading-none mb-1.5 text-right">تاريخ اليوم</p>
+               <p className="text-sm sm:text-base font-black text-white leading-none text-right truncate">
                  {formatDisplayDate(new Date(), { weekday: 'long', day: 'numeric', month: 'long' })}
                </p>
              </div>
@@ -54,7 +55,7 @@ export const AdminDashboard = memo(function AdminDashboard() {
         </div>
       </header>
 
-      <div className="grid grid-cols-2 xl:grid-cols-4 gap-4 md:gap-6 lg:gap-8">
+      <div className="grid grid-cols-2 xl:grid-cols-4 gap-3 sm:gap-4">
         <StatsCard 
           title="إجمالي الطلاب" 
           value={stats ? stats.students : (summaryLoading ? '...' : 0)} 
@@ -84,19 +85,26 @@ export const AdminDashboard = memo(function AdminDashboard() {
         />
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 md:gap-6 lg:gap-8">
-        <div className="lg:col-span-2 premium-card p-4 md:p-6">
-           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 md:mb-8">
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
+        <div className="lg:col-span-2 premium-card">
+           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
              <div className="flex items-center gap-3">
                 <div className="w-10 h-10 rounded-xl bg-primary/5 flex items-center justify-center text-primary shadow-sm">
                   <Activity className="w-5 h-5" />
                 </div>
                 <div>
-                   <h2 className="text-lg md:text-xl font-bold text-slate-900">النشاطات الأخيرة</h2>
-                   <p className="text-slate-500 text-[10px] font-medium mt-0.5">سجل التغييرات والعمليات المنفذة في النظام</p>
+                   <h2 className="text-base sm:text-lg font-bold text-slate-900">النشاطات الأخيرة</h2>
+                   <p className="text-slate-500 text-[11px] font-medium mt-0.5">سجل التغييرات والعمليات المنفذة في النظام</p>
                 </div>
              </div>
-             <Button variant="ghost" className="h-9 px-3 rounded-xl text-slate-500 font-bold text-[10px] uppercase tracking-wide hover:bg-slate-50 self-start sm:self-auto">عرض سجل العمليات</Button>
+             <Button
+               type="button"
+               variant="ghost"
+               onClick={() => navigate('/notifications')}
+               className="h-9 px-3 rounded-xl text-indigo-600 font-bold text-xs hover:bg-indigo-50 self-start sm:self-auto"
+             >
+               عرض سجل الإشعارات
+             </Button>
            </div>
            
            <div className="space-y-6">
@@ -147,19 +155,36 @@ export const AdminDashboard = memo(function AdminDashboard() {
            </div>
         </div>
 
-        <div className="flex flex-col gap-10">
+        <div className="flex flex-col gap-4 sm:gap-5">
            <RegistrationLinksCard />
-           
-           <div className="premium-card bg-slate-100/50 border-slate-200 flex flex-col items-center justify-center relative overflow-hidden flex-1 group">
-                <div className="text-center p-8 space-y-4 relative z-10">
-                   <div className="w-14 h-14 rounded-2xl bg-white flex items-center justify-center text-slate-300 mx-auto shadow-inner border border-slate-100 group-hover:rotate-12 transition-transform">
-                      <Target className="w-7 h-7" />
-                   </div>
-                   <div className="space-y-2">
-                      <h3 className="text-lg font-bold tracking-tight text-slate-500">الأهداف الاستراتيجية</h3>
-                      <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wide">قريباً في التحديث القادم</p>
-                   </div>
-                </div>
+
+           <div className="premium-card flex flex-col justify-between gap-4">
+              <div className="flex items-center gap-3">
+                 <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+                    <MessageSquare className="w-5 h-5" />
+                 </div>
+                 <div>
+                    <h3 className="text-sm sm:text-base font-black text-slate-900">تواصل مباشر مع أولياء الأمور</h3>
+                    <p className="text-[11px] font-bold text-slate-400">متابعة المحادثات الواردة وإدارة الحسابات</p>
+                 </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5">
+                 <Button
+                   type="button"
+                   onClick={() => navigate('/conversations')}
+                   className="h-10 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs"
+                 >
+                   المحادثات
+                 </Button>
+                 <Button
+                   type="button"
+                   variant="outline"
+                   onClick={() => navigate('/parents')}
+                   className="h-10 rounded-xl border-slate-200 font-bold text-xs text-slate-700"
+                 >
+                   أولياء الأمور
+                 </Button>
+              </div>
            </div>
         </div>
       </div>

@@ -353,6 +353,22 @@ Deno.serve(async (req) => {
         return jsonResponse(req, { success: true });
       }
 
+      case "get_user_activity": {
+        if (!userId) {
+          return jsonResponse(req, { error: "userId is required" }, 400);
+        }
+        const tenantCheck = await ensureSameTenant(userId);
+        if (!tenantCheck.ok) return tenantCheck.response!;
+
+        const { data: authRes, error: authErr } = await adminClient.auth.admin.getUserById(userId);
+        if (authErr) throw authErr;
+
+        return jsonResponse(req, {
+          success: true,
+          last_sign_in_at: authRes?.user?.last_sign_in_at ?? null,
+        });
+      }
+
       case "reset_password": {
         if (!userId || !data?.password) {
           return jsonResponse(req, { error: "userId and password are required" }, 400);

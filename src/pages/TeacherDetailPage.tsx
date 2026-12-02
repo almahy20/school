@@ -2,14 +2,9 @@ import { useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useToast } from '@/components/ui/use-toast';
 import { useAuth } from '@/contexts/AuthContext';
-import {
-  ArrowRight, Users, School, Edit2, Phone, CheckCircle,
-  ChevronLeft, Copy, Calendar, Mail, Send, Loader2
-} from 'lucide-react';
+import { Users, School, CheckCircle, ChevronLeft, Send, Loader2 } from 'lucide-react';
 import { EditTeacherModal } from './TeachersPage';
-import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
-import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
 import {
   useTeacher,
@@ -23,8 +18,12 @@ import {
 import { QueryStateHandler } from '@/components/QueryStateHandler';
 import { getAuthToken } from '@/utils/getAuthToken';
 import { supabase } from '@/integrations/supabase/client';
-import { formatLastSeenInfo } from '@/utils/accountActivity';
-import { AccountActivityCard, AccountGovernanceCard } from '@/components/AccountGovernancePanel';
+import {
+  AccountDetailHeader,
+  AccountBasicInfoCard,
+  AccountActivityCard,
+  AccountGovernanceCard,
+} from '@/components/AccountGovernancePanel';
 import {
   Dialog,
   DialogContent,
@@ -54,7 +53,6 @@ export default function TeacherDetailPage() {
   const deleteTeacherMutation = useDeleteTeacher();
   const sendMessageMutation = useSendMessage();
 
-  const seenInfo = formatLastSeenInfo(teacher?.last_seen);
   const approvalStatus = activityStats?.approvalStatus || (teacher?.approval_status as any) || 'approved';
 
   const handleToggleStatus = async (nextStatus: 'approved' | 'rejected') => {
@@ -133,85 +131,29 @@ export default function TeacherDetailPage() {
           onRetry={refetchTeacher}
           loadingMessage="جاري تحميل ملف المعلم..."
         >
-          {/* Clean Header Banner */}
-          <header className="bg-gradient-to-l from-slate-900 via-emerald-950 to-slate-900 border border-white/10 shadow-xl p-5 sm:p-7 rounded-3xl flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-            <div className="flex items-center gap-4 min-w-0">
-              <button
-                onClick={() => navigate('/teachers')}
-                className="w-11 h-11 rounded-2xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors shrink-0"
-                title="العودة لقائمة المعلمين"
-              >
-                <ArrowRight className="w-5 h-5" />
-              </button>
+          <AccountDetailHeader
+            name={teacher?.full_name || 'معلم'}
+            roleLabel="حساب معلم"
+            approvalStatus={approvalStatus}
+            accentClass="from-slate-900 via-emerald-950 to-slate-900"
+            onBack={() => navigate('/teachers')}
+            backTitle="العودة لقائمة المعلمين"
+            onEdit={authUser?.role === 'admin' ? () => setShowEdit(true) : undefined}
+            onSendMessage={authUser?.role === 'admin' ? () => setShowMessageModal(true) : undefined}
+            messageButtonLabel="إرسال رسالة تنبيه"
+          />
 
-              <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-gradient-to-tr from-emerald-600 to-teal-400 text-white flex items-center justify-center shadow-lg shrink-0 font-black text-2xl">
-                {teacher?.full_name?.[0] || 'م'}
-              </div>
-
-              <div className="min-w-0 space-y-1.5">
-                <h1 className="text-xl sm:text-2xl font-black text-white truncate">{teacher?.full_name}</h1>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <Badge
-                    className={cn(
-                      'border-none font-bold text-[11px] px-2.5 py-0.5 rounded-full',
-                      approvalStatus === 'rejected'
-                        ? 'bg-rose-500/20 text-rose-300'
-                        : approvalStatus === 'pending'
-                          ? 'bg-amber-500/20 text-amber-300'
-                          : 'bg-emerald-500/20 text-emerald-300',
-                    )}
-                  >
-                    {approvalStatus === 'rejected'
-                      ? 'حساب موقوف'
-                      : approvalStatus === 'pending'
-                        ? 'قيد المراجعة'
-                        : 'حساب معتمد'}
-                  </Badge>
-                  <Badge className="bg-white/10 text-white/80 border-none font-bold text-[11px] px-2.5 py-0.5 rounded-full">
-                    {seenInfo.label}
-                  </Badge>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2.5 flex-wrap">
-              {teacher?.phone && (
-                <a
-                  href={`tel:${teacher.phone}`}
-                  className="h-11 px-4 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs flex items-center gap-2 transition-colors"
-                >
-                  <Phone className="w-4 h-4 text-emerald-400" />
-                  <span dir="ltr">{teacher.phone}</span>
-                </a>
-              )}
-              {authUser?.role === 'admin' && (
-                <>
-                  <Button
-                    onClick={() => setShowEdit(true)}
-                    variant="secondary"
-                    className="h-11 px-4 rounded-xl bg-white/10 hover:bg-white/20 text-white border-none font-bold text-xs gap-2"
-                  >
-                    <Edit2 className="w-4 h-4" />
-                    تعديل البيانات
-                  </Button>
-                  <Button
-                    onClick={() => setShowMessageModal(true)}
-                    className="h-11 px-5 rounded-xl bg-white text-slate-900 hover:bg-slate-100 font-black text-xs gap-2"
-                  >
-                    <Mail className="w-4 h-4 text-emerald-600" />
-                    إرسال تنبيه
-                  </Button>
-                </>
-              )}
-            </div>
-          </header>
-
-          {/* Structured 2-Column Content */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Main Column */}
             <div className="lg:col-span-7 space-y-6">
-              {/* Teaching Summary + Contact Info */}
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
+              <AccountBasicInfoCard
+                phone={teacher?.phone}
+                createdAt={teacher?.created_at}
+                onCopyPhone={handleCopyPhone}
+              />
+
+              {/* Teaching Metrics */}
+              <div className="grid grid-cols-2 gap-3.5">
                 <div className="bg-white border border-slate-100 rounded-2xl p-4 shadow-sm space-y-1">
                   <p className="text-[11px] font-bold text-slate-400 flex items-center gap-1.5">
                     <School className="w-4 h-4 text-indigo-500" /> الفصول المسندة
@@ -226,56 +168,7 @@ export default function TeacherDetailPage() {
                     {stats ? stats.studentCount : (statsLoading ? '...' : 0)}
                   </p>
                 </div>
-                <div className="col-span-2 sm:col-span-1 bg-white border border-slate-100 rounded-2xl p-4 shadow-sm space-y-1">
-                  <p className="text-[11px] font-bold text-slate-400 flex items-center gap-1.5">
-                    <Calendar className="w-4 h-4 text-amber-500" /> تاريخ الانضمام
-                  </p>
-                  <p className="text-sm font-black text-slate-900 pt-1">
-                    {teacher?.created_at
-                      ? new Date(teacher.created_at).toLocaleDateString('ar-EG', {
-                          year: 'numeric',
-                          month: 'short',
-                          day: 'numeric',
-                        })
-                      : 'غير محدد'}
-                  </p>
-                </div>
               </div>
-
-              {/* Contact Box */}
-              <section className="bg-white border border-slate-100 p-5 sm:p-6 rounded-3xl shadow-sm space-y-4">
-                <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-emerald-50 flex items-center justify-center text-emerald-600 shrink-0">
-                      <Phone className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <h2 className="text-base font-black text-slate-900">بيانات التواصل</h2>
-                      <p className="text-[11px] font-bold text-slate-400">معلومات الحساب الرسمية</p>
-                    </div>
-                  </div>
-                </div>
-                <div className="p-4 rounded-2xl bg-slate-50 border border-slate-100 flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-[10px] font-black text-slate-400">رقم الهاتف المسجل</p>
-                    <p className="text-sm font-black text-slate-900 mt-0.5" dir="ltr">
-                      {teacher?.phone || 'غير مسجل'}
-                    </p>
-                  </div>
-                  {teacher?.phone && (
-                    <Button
-                      type="button"
-                      size="icon"
-                      variant="ghost"
-                      onClick={handleCopyPhone}
-                      className="w-9 h-9 rounded-xl bg-white border border-slate-200 text-slate-600 hover:text-emerald-600"
-                      title="نسخ الرقم"
-                    >
-                      <Copy className="w-4 h-4" />
-                    </Button>
-                  )}
-                </div>
-              </section>
 
               {/* Assigned Classes */}
               <section className="bg-white border border-slate-100 p-5 sm:p-6 rounded-3xl shadow-sm space-y-4">

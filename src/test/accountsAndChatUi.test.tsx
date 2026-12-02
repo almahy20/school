@@ -2,9 +2,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
-import { formatLastSeenInfo, isRecentlyActive } from '@/utils/accountActivity';
+import { formatLastSeenInfo, isRecentlyActive, pickLatestTimestamp } from '@/utils/accountActivity';
 import ParentDetailPage from '@/pages/ParentDetailPage';
 import TeacherDetailPage from '@/pages/TeacherDetailPage';
+import ParentsPage from '@/pages/ParentsPage';
+import TeachersPage from '@/pages/TeachersPage';
 import AdminConversationDetailPage from '@/pages/AdminConversationDetailPage';
 
 const mockUpdateStatus = vi.fn();
@@ -45,6 +47,7 @@ vi.mock('@/hooks/queries', () => ({
   useAccountActivityStats: () => ({
     data: {
       approvalStatus: 'approved',
+      lastSignInAt: null,
       totalNotifications: 10,
       readNotifications: 8,
       lastNotificationAt: '2026-12-01T10:00:00Z',
@@ -81,6 +84,47 @@ vi.mock('@/hooks/queries', () => ({
   useTeacherAction: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useDeleteTeacher: () => ({ mutateAsync: vi.fn(), isPending: false }),
   useUpdateTeacher: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useBranding: () => ({ data: { slug: 'demo-school' } }),
+  useAllClasses: () => ({
+    data: [
+      { id: 'c1', name: 'أولى أ', teacher_id: 'teacher-1' },
+      { id: 'c2', name: 'أولى ب', teacher_id: 'teacher-1' },
+      { id: 'c3', name: 'ثانية أ', teacher_id: 'teacher-17' },
+    ],
+  }),
+  useAllTeachers: () => ({
+    data: Array.from({ length: 17 }, (_, i) => ({
+      id: `teacher-${i + 1}`,
+      full_name: `معلم رقم ${i + 1}`,
+      phone: `010000000${String(i + 1).padStart(2, '0')}`,
+      school_id: 's1',
+      created_at: '2026-01-01T00:00:00Z',
+      last_seen: i < 3 ? new Date().toISOString() : null,
+      approval_status: 'approved',
+    })),
+    isLoading: false,
+    error: null,
+    refetch: vi.fn(),
+    isRefetching: false,
+  }),
+  usePendingParents: () => ({ data: [], refetch: vi.fn() }),
+  useAllParents: () => ({
+    data: Array.from({ length: 18 }, (_, i) => ({
+      id: `parent-${i + 1}`,
+      full_name: `ولي أمر ${i + 1}`,
+      phone: `011000000${String(i + 1).padStart(2, '0')}`,
+      school_id: 's1',
+      created_at: '2026-01-01T00:00:00Z',
+      last_seen: i < 2 ? new Date().toISOString() : null,
+      approval_status: 'approved',
+      // Put parents with 0 children on page 2 (indices 14, 15, 16, 17) to verify whole-school counts
+      children: i >= 14 ? [] : [{ id: `st-${i}`, name: `طالب ${i}`, class_name: 'أولى أ' }],
+    })),
+    isLoading: false,
+    error: null,
+    refetch: vi.fn(),
+    isRefetching: false,
+  }),
 }));
 
 vi.mock('@/hooks/queries/useConversations', () => ({
@@ -113,9 +157,13 @@ vi.mock('@/hooks/queries/useConversations', () => ({
   useUpdateConversationStatus: () => ({ mutate: mockUpdateStatus, isPending: false }),
 }));
 
-vi.mock('@/pages/TeachersPage', () => ({
-  EditTeacherModal: () => null,
-}));
+vi.mock('@/pages/TeachersPage', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/pages/TeachersPage')>();
+  return {
+    ...actual,
+    EditTeacherModal: () => null,
+  };
+});
 
 function renderWithRouter(ui: React.ReactElement, path: string, routePattern: string) {
   const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -148,8 +196,8 @@ describe('Account Activity, Governance, & Chat Organization', () => {
     renderWithRouter(<ParentDetailPage />, '/parents/p1', '/parents/:id');
 
     expect(screen.getByText('أحمد ولي أمر')).toBeInTheDocument();
-    expect(screen.getAllByText('نشط الآن').length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByText('مفعّل (2 جهاز)')).toBeInTheDocument();
+    expect(screen.getByText('نشط الآن')).toBeInTheDocument();
+    expect(screen.getByText('مفعّلة (2 جهاز)')).toBeInTheDocument();
     expect(screen.getByText('80%')).toBeInTheDocument();
     expect(screen.getByText('حوكمة الحساب')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /حذف الحساب نهائياً/i })).toBeInTheDocument();
@@ -186,5 +234,30 @@ describe('Account Activity, Governance, & Chat Organization', () => {
     expect(deleteBtns.length).toBe(2);
     fireEvent.click(deleteBtns[0]);
     expect(screen.getByText('هل أنت متأكد من حذف هذه الرسالة من المحادثة؟')).toBeInTheDocument();
+  });
+
+  it('picks newest timestamp across arbitrary candidate timestamps', () => {
+    expect(
+      pickLatestTimestamp(
+        null,
+        '2026-01-10T10:00:00Z',
+        '2026-05-01T12:00:00Z',
+        '2026-03-01T08:00:00Z',
+        undefined,
+      ),
+    ).toBe('2026-05-01T12:00:00Z');
+  });
+
+  it('computes real whole-school counts across >15 records on ParentsPage & TeachersPage', () => {
+    renderWithRouter(<ParentsPage />, '/parents', '/parents');
+    expect(screen.getByText('الكل (18)')).toBeInTheDocument();
+    expect(screen.getByText('نشط مؤخراً (2)')).toBeInTheDocument();
+    expect(screen.getByText('بدون أبناء (4)')).toBeInTheDocument();
+
+    renderWithRouter(<TeachersPage />, '/teachers', '/teachers');
+    expect(screen.getByText('الكل (17)')).toBeInTheDocument();
+    expect(screen.getByText('نشط مؤخراً (3)')).toBeInTheDocument();
+    // 15 out of 17 teachers have no classes (teacher-1 and teacher-17 on page 2 have classes)
+    expect(screen.getByText('بدون فصول (15)')).toBeInTheDocument();
   });
 });

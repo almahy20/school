@@ -1,9 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
+import { getAuthToken } from '@/utils/getAuthToken';
+import { pickLatestTimestamp } from '@/utils/accountActivity';
 
 export interface AccountActivityStats {
   approvalStatus: 'approved' | 'pending' | 'rejected';
+  lastSignInAt: string | null;
+  effectiveActivityAt: string | null;
   totalNotifications: number;
   readNotifications: number;
   lastNotificationAt: string | null;
@@ -27,6 +31,8 @@ export function useAccountActivityStats(userId: string | undefined | null) {
       if (!userId) {
         return {
           approvalStatus: 'approved',
+          lastSignInAt: null,
+          effectiveActivityAt: null,
           totalNotifications: 0,
           readNotifications: 0,
           lastNotificationAt: null,
@@ -34,7 +40,31 @@ export function useAccountActivityStats(userId: string | undefined | null) {
         };
       }
 
-      const [roleRes, totalNotifRes, readNotifRes, lastNotifRes, pushRes] = await Promise.all([
+      const fetchAuthActivity = async (): Promise<string | null> => {
+        try {
+          const token = await getAuthToken();
+          if (!token) return null;
+          const { data } = await supabase.functions.invoke('admin-users', {
+            body: { action: 'get_user_activity', userId },
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          return data?.last_sign_in_at ?? null;
+        } catch {
+          return null;
+        }
+      };
+
+      const [
+        roleRes,
+        totalNotifRes,
+        readNotifRes,
+        lastNotifRes,
+        pushRes,
+        lastConvMsgRes,
+        lastClassMsgRes,
+        lastExamAttemptRes,
+        lastSignInAt,
+      ] = await Promise.all([
         supabase
           .from('user_roles')
           .select('approval_status')
@@ -58,16 +88,53 @@ export function useAccountActivityStats(userId: string | undefined | null) {
           .maybeSingle(),
         supabase
           .from('push_subscriptions')
-          .select('id', { count: 'exact', head: true })
-          .eq('user_id', userId),
+          .select('updated_at, created_at', { count: 'exact' })
+          .eq('user_id', userId)
+          .order('created_at', { ascending: false })
+          .limit(1),
+        supabase
+          .from('conversation_messages')
+          .select('created_at')
+          .eq('sender_id', userId)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+        supabase
+          .from('class_chat_messages')
+          .select('created_at')
+          .eq('sender_id', userId)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+        supabase
+          .from('exam_attempts')
+          .select('completed_at, started_at')
+          .eq('parent_id', userId)
+          .order('started_at', { ascending: false })
+          .limit(1)
+          .maybeSingle(),
+        fetchAuthActivity(),
       ]);
 
       const rawStatus = roleRes.data?.approval_status;
       const approvalStatus: 'approved' | 'pending' | 'rejected' =
         rawStatus === 'pending' || rawStatus === 'rejected' ? rawStatus : 'approved';
 
+      const latestPushRow = pushRes.data?.[0];
+      const effectiveActivityAt = pickLatestTimestamp(
+        lastSignInAt,
+        latestPushRow?.updated_at,
+        latestPushRow?.created_at,
+        lastConvMsgRes.data?.created_at,
+        lastClassMsgRes.data?.created_at,
+        lastExamAttemptRes.data?.completed_at,
+        lastExamAttemptRes.data?.started_at,
+      );
+
       return {
         approvalStatus,
+        lastSignInAt,
+        effectiveActivityAt,
         totalNotifications: totalNotifRes.count || 0,
         readNotifications: readNotifRes.count || 0,
         lastNotificationAt: lastNotifRes.data?.created_at || null,

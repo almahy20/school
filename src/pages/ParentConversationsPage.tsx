@@ -1,10 +1,11 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import { useAuth } from '@/contexts/AuthContext';
 import { useNavigate, useOutletContext, useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 import { supabase } from '@/integrations/supabase/client';
+import { ChatRoomShell } from '@/components/chat/ChatRoomShell';
 import {
   Send, Loader2, School, MessageCircle, Users, ArrowRight, ChevronLeft,
   Check, CheckCheck, Clock, AlertCircle, CheckCircle2, XCircle,
@@ -94,6 +95,7 @@ function ChatView({
   headerTitle,
   headerSubtitle,
   headerBadge,
+  onKeyboardResize,
   children,
 }: {
   onBack: () => void;
@@ -101,6 +103,7 @@ function ChatView({
   headerTitle: string;
   headerSubtitle: string;
   headerBadge?: React.ReactNode;
+  onKeyboardResize?: () => void;
   children: React.ReactNode;
 }) {
   const { setHideBottomNav } = useOutletContext<{ setHideBottomNav?: (v: boolean) => void }>() || {};
@@ -110,29 +113,27 @@ function ChatView({
   }, [setHideBottomNav]);
 
   return (
-    <div dir="rtl" className="flex flex-col h-full w-full min-h-0 bg-slate-100/70 overflow-hidden">
-      <div className="flex flex-col flex-1 min-h-0 w-full max-w-4xl mx-auto lg:my-3 lg:rounded-3xl lg:border lg:border-slate-200/80 lg:shadow-lg overflow-hidden bg-white">
-        {/* Header */}
-        <header className="shrink-0 flex items-center justify-between gap-3 px-4 sm:px-5 py-3 bg-white border-b border-slate-100 shadow-xs z-20">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              onClick={onBack}
-              className="p-2 rounded-xl hover:bg-slate-100 text-slate-500 transition-colors shrink-0"
-              title="العودة"
-            >
-              <ArrowRight className="w-5 h-5" />
-            </button>
-            <div className="shrink-0">{headerIcon}</div>
-            <div className="min-w-0">
-              <p className="text-sm font-black text-slate-900 truncate">{headerTitle}</p>
-              <p className="text-[11px] text-slate-400 font-medium truncate">{headerSubtitle}</p>
-            </div>
+    <ChatRoomShell onKeyboardResize={onKeyboardResize}>
+      {/* Header */}
+      <header className="shrink-0 flex items-center justify-between gap-3 px-4 sm:px-5 py-3 bg-white border-b border-slate-100 shadow-xs z-20">
+        <div className="flex items-center gap-3 min-w-0 flex-1">
+          <button
+            onClick={onBack}
+            className="p-2 rounded-xl hover:bg-slate-100 text-slate-500 transition-colors shrink-0"
+            title="العودة"
+          >
+            <ArrowRight className="w-5 h-5" />
+          </button>
+          <div className="shrink-0">{headerIcon}</div>
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-black text-slate-900 leading-snug break-words">{headerTitle}</p>
+            <p className="text-[11px] text-slate-400 font-medium truncate">{headerSubtitle}</p>
           </div>
-          {headerBadge && <div className="shrink-0">{headerBadge}</div>}
-        </header>
-        {children}
-      </div>
-    </div>
+        </div>
+        {headerBadge && <div className="shrink-0">{headerBadge}</div>}
+      </header>
+      {children}
+    </ChatRoomShell>
   );
 }
 
@@ -175,9 +176,15 @@ function AdminChatView({ onBack }: { onBack: () => void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conversation?.id]);
 
+  const scrollToBottom = useCallback((behavior: ScrollBehavior = 'smooth') => {
+    requestAnimationFrame(() => {
+      bottomRef.current?.scrollIntoView({ behavior, block: 'end' });
+    });
+  }, []);
+
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length]);
+    scrollToBottom('smooth');
+  }, [messages.length, scrollToBottom]);
 
   const handleSend = async () => {
     const t = text.trim();
@@ -208,6 +215,7 @@ function AdminChatView({ onBack }: { onBack: () => void }) {
   return (
     <ChatView
       onBack={onBack}
+      onKeyboardResize={() => scrollToBottom('auto')}
       headerIcon={
         <div className="w-10 h-10 rounded-2xl bg-indigo-50 border border-indigo-100 flex items-center justify-center">
           <School className="w-5 h-5 text-indigo-600" />
@@ -330,6 +338,7 @@ function AdminChatView({ onBack }: { onBack: () => void }) {
             <textarea
               ref={textareaRef}
               value={text}
+              onFocus={() => scrollToBottom('auto')}
               onChange={(e) => {
                 setText(e.target.value);
                 e.target.style.height = 'auto';

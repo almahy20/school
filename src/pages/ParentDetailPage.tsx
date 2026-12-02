@@ -1,10 +1,7 @@
 import { useState, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useToast } from '@/components/ui/use-toast';
-import {
-  ArrowRight, User, Phone, Users, Info, Mail,
-  ChevronLeft, CreditCard, Edit2, Copy, Send, Loader2, Calendar
-} from 'lucide-react';
+import { User, Users, ChevronLeft, CreditCard, Send, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -23,8 +20,12 @@ import { QueryStateHandler } from '@/components/QueryStateHandler';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
 import { supabase } from '@/integrations/supabase/client';
-import { formatLastSeenInfo } from '@/utils/accountActivity';
-import { AccountActivityCard, AccountGovernanceCard } from '@/components/AccountGovernancePanel';
+import {
+  AccountDetailHeader,
+  AccountBasicInfoCard,
+  AccountActivityCard,
+  AccountGovernanceCard,
+} from '@/components/AccountGovernancePanel';
 import {
   Dialog,
   DialogContent,
@@ -59,7 +60,6 @@ export default function ParentDetailPage() {
   const deleteParentMutation = useDeleteParent();
   const sendMessageMutation = useSendMessage();
 
-  const seenInfo = formatLastSeenInfo(parent?.last_seen);
   const approvalStatus = activityStats?.approvalStatus || (parent?.approval_status as any) || 'approved';
 
   const openEditDialog = () => {
@@ -160,134 +160,26 @@ export default function ParentDetailPage() {
           onRetry={refetchParent}
           loadingMessage="جاري تحميل ملف ولي الأمر..."
         >
-          {/* Clean Header Banner */}
-          <header className="bg-gradient-to-l from-slate-900 via-slate-800 to-slate-900 border border-white/10 shadow-xl p-5 sm:p-7 rounded-3xl flex flex-col lg:flex-row lg:items-center justify-between gap-5">
-            <div className="flex items-center gap-4 min-w-0">
-              <button
-                onClick={() => navigate('/parents')}
-                className="w-11 h-11 rounded-2xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors shrink-0"
-                title="العودة لقائمة أولياء الأمور"
-              >
-                <ArrowRight className="w-5 h-5" />
-              </button>
+          <AccountDetailHeader
+            name={parent?.full_name || 'ولي أمر'}
+            roleLabel="حساب ولي أمر"
+            approvalStatus={approvalStatus}
+            accentClass="from-slate-900 via-indigo-950 to-slate-900"
+            onBack={() => navigate('/parents')}
+            backTitle="العودة لقائمة أولياء الأمور"
+            onEdit={openEditDialog}
+            onSendMessage={() => setShowMessageModal(true)}
+            messageButtonLabel="إرسال رسالة تنبيه"
+          />
 
-              <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-gradient-to-tr from-amber-500 to-orange-400 text-white flex items-center justify-center shadow-lg shrink-0 font-black text-2xl">
-                {parent?.full_name?.[0] || <User className="w-7 h-7" />}
-              </div>
-
-              <div className="min-w-0 space-y-1.5">
-                <h1 className="text-xl sm:text-2xl font-black text-white truncate">
-                  {parent?.full_name || 'ولي أمر'}
-                </h1>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <Badge
-                    className={cn(
-                      'border-none font-bold text-[11px] px-2.5 py-0.5 rounded-full',
-                      approvalStatus === 'rejected'
-                        ? 'bg-rose-500/20 text-rose-300'
-                        : approvalStatus === 'pending'
-                          ? 'bg-amber-500/20 text-amber-300'
-                          : 'bg-emerald-500/20 text-emerald-300',
-                    )}
-                  >
-                    {approvalStatus === 'rejected'
-                      ? 'حساب موقوف'
-                      : approvalStatus === 'pending'
-                        ? 'قيد المراجعة'
-                        : 'حساب معتمد'}
-                  </Badge>
-                  <Badge className="bg-white/10 text-white/80 border-none font-bold text-[11px] px-2.5 py-0.5 rounded-full">
-                    {seenInfo.label}
-                  </Badge>
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2.5 flex-wrap">
-              {parent?.phone && (
-                <a
-                  href={`tel:${parent.phone}`}
-                  className="h-11 px-4 rounded-xl bg-white/10 hover:bg-white/20 text-white font-bold text-xs flex items-center gap-2 transition-colors"
-                >
-                  <Phone className="w-4 h-4 text-emerald-400" />
-                  <span dir="ltr">{parent.phone}</span>
-                </a>
-              )}
-              <Button
-                onClick={openEditDialog}
-                variant="secondary"
-                className="h-11 px-4 rounded-xl bg-white/10 hover:bg-white/20 text-white border-none font-bold text-xs gap-2"
-              >
-                <Edit2 className="w-4 h-4" />
-                تعديل البيانات
-              </Button>
-              <Button
-                onClick={() => setShowMessageModal(true)}
-                className="h-11 px-5 rounded-xl bg-white text-slate-900 hover:bg-slate-100 font-black text-xs gap-2"
-              >
-                <Mail className="w-4 h-4 text-amber-600" />
-                إرسال رسالة تنبيه
-              </Button>
-            </div>
-          </header>
-
-          {/* Structured 2-Column Content */}
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Main Column */}
             <div className="lg:col-span-7 space-y-6">
-              {/* Contact & Profile Card */}
-              <section className="bg-white border border-slate-100 p-5 sm:p-6 rounded-3xl shadow-sm space-y-4">
-                <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-indigo-50 flex items-center justify-center text-indigo-600 shrink-0">
-                      <Info className="w-5 h-5" />
-                    </div>
-                    <div>
-                      <h2 className="text-base font-black text-slate-900">البيانات الأساسية والتواصل</h2>
-                      <p className="text-[11px] font-bold text-slate-400">معلومات الحساب المسجلة</p>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="p-4 rounded-2xl bg-slate-50 border border-slate-100 flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <p className="text-[10px] font-black text-slate-400">رقم الهاتف</p>
-                      <p className="text-sm font-black text-slate-900 mt-0.5" dir="ltr">
-                        {parent?.phone || 'غير مسجل'}
-                      </p>
-                    </div>
-                    {parent?.phone && (
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="ghost"
-                        onClick={handleCopyPhone}
-                        className="w-9 h-9 rounded-xl bg-white border border-slate-200 text-slate-600 hover:text-indigo-600 shrink-0"
-                        title="نسخ الرقم"
-                      >
-                        <Copy className="w-4 h-4" />
-                      </Button>
-                    )}
-                  </div>
-
-                  <div className="p-4 rounded-2xl bg-slate-50 border border-slate-100 flex items-center gap-3">
-                    <Calendar className="w-5 h-5 text-indigo-500 shrink-0" />
-                    <div>
-                      <p className="text-[10px] font-black text-slate-400">تاريخ التسجيل</p>
-                      <p className="text-sm font-black text-slate-900 mt-0.5">
-                        {parent?.created_at
-                          ? new Date(parent.created_at).toLocaleDateString('ar-EG', {
-                              year: 'numeric',
-                              month: 'long',
-                              day: 'numeric',
-                            })
-                          : 'غير محدد'}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              </section>
+              <AccountBasicInfoCard
+                phone={parent?.phone}
+                createdAt={parent?.created_at}
+                onCopyPhone={handleCopyPhone}
+              />
 
               {/* Children & Curriculum */}
               <section className="bg-white border border-slate-100 p-5 sm:p-6 rounded-3xl shadow-sm space-y-4">
@@ -393,17 +285,21 @@ export default function ParentDetailPage() {
                       {(financialSummary?.totalPaid || 0).toLocaleString('ar-EG')}
                     </p>
                   </div>
-                  <div className={cn(
-                    'p-3.5 rounded-2xl border',
-                    (financialSummary?.remaining || 0) > 0
-                      ? 'bg-rose-50/70 border-rose-100'
-                      : 'bg-slate-50 border-slate-100',
-                  )}>
+                  <div
+                    className={cn(
+                      'p-3.5 rounded-2xl border',
+                      (financialSummary?.remaining || 0) > 0
+                        ? 'bg-rose-50/70 border-rose-100'
+                        : 'bg-slate-50 border-slate-100',
+                    )}
+                  >
                     <p className="text-[10px] font-bold text-slate-500">المتبقي</p>
-                    <p className={cn(
-                      'text-base font-black mt-1',
-                      (financialSummary?.remaining || 0) > 0 ? 'text-rose-700' : 'text-slate-900',
-                    )}>
+                    <p
+                      className={cn(
+                        'text-base font-black mt-1',
+                        (financialSummary?.remaining || 0) > 0 ? 'text-rose-700' : 'text-slate-900',
+                      )}
+                    >
                       {(financialSummary?.remaining || 0).toLocaleString('ar-EG')}
                     </p>
                   </div>

@@ -381,25 +381,26 @@ function StudentCard({ student, onClick, onPrefetch }: { student: any; onClick: 
   );
 
   return (
-    <div 
-      className="group bg-white rounded-3xl border border-slate-100 shadow-sm hover:shadow-xl overflow-hidden hover:-translate-y-1 transition-all duration-300 text-right cursor-pointer" 
+    <button
+      type="button"
+      className="group bg-white rounded-3xl border border-slate-100 p-5 shadow-sm hover:shadow-md hover:border-indigo-200 transition-all duration-300 text-right cursor-pointer h-full flex flex-col justify-between gap-4 w-full"
       onClick={onClick}
       onMouseEnter={onPrefetch}
       onTouchStart={onPrefetch}
     >
-      <div className="p-6 flex flex-col gap-4">
+      <div className="space-y-3.5 w-full">
         {/* Header: avatar + phone status badge */}
-        <div className="flex items-start justify-between">
-          <div className="w-12 h-12 rounded-2xl bg-indigo-50 flex items-center justify-center text-indigo-600 transition-all duration-300 group-hover:bg-indigo-600 group-hover:text-white group-hover:rotate-6 shrink-0">
-            <User className="w-6 h-6 stroke-[2.5px]" />
+        <div className="flex items-start justify-between gap-2">
+          <div className="w-11 h-11 rounded-2xl bg-indigo-50 flex items-center justify-center text-indigo-600 transition-colors duration-300 group-hover:bg-slate-900 group-hover:text-white shrink-0">
+            <User className="w-5 h-5" />
           </div>
-          <Badge 
-            variant="outline" 
+          <Badge
+            variant="outline"
             className={cn(
               "rounded-xl px-2.5 py-1 text-[10px] font-bold max-w-[130px] truncate flex items-center gap-1.5 transition-colors shadow-none",
-              hasPhone 
-                ? "bg-emerald-50/80 border-emerald-200/70 text-emerald-700 group-hover:bg-emerald-100/80" 
-                : "bg-slate-50 border-slate-200/80 text-slate-400 group-hover:text-slate-500"
+              hasPhone
+                ? "bg-emerald-50 border-emerald-200/70 text-emerald-700"
+                : "bg-slate-50 border-slate-200/80 text-slate-400"
             )}
           >
             {hasPhone ? (
@@ -417,37 +418,34 @@ function StudentCard({ student, onClick, onPrefetch }: { student: any; onClick: 
         </div>
 
         {/* Name + Class */}
-        <div>
-          <h3 className="text-lg font-black text-slate-900 group-hover:text-indigo-700 transition-colors leading-tight truncate mb-1">
+        <div className="space-y-2">
+          <h3 className="text-sm sm:text-base font-black text-slate-900 group-hover:text-indigo-600 transition-colors leading-snug line-clamp-2 min-h-[2.75rem]">
             {student.name}
           </h3>
-          <div className="flex items-center gap-2 text-slate-400">
-            <School className="w-3.5 h-3.5 shrink-0" />
-            <span className="text-xs font-semibold truncate">{student.classes?.name || 'بدون فصل'}</span>
-          </div>
-        </div>
-
-        {/* Footer */}
-        <div className="flex items-center justify-between pt-3 border-t border-slate-50">
-          <div 
-            className="flex items-center gap-2"
-            title={isLinkedToParent ? 'مربوط بولي أمر' : 'غير مربوط بولي أمر'}
-          >
-            <div 
-              className={cn(
-                "w-2.5 h-2.5 rounded-full transition-all",
-                isLinkedToParent 
-                  ? "bg-emerald-500 ring-4 ring-emerald-500/20" 
-                  : "bg-rose-500 ring-4 ring-rose-500/20"
-              )} 
-            />
-          </div>
-          <div className="w-9 h-9 rounded-xl bg-slate-50 flex items-center justify-center text-slate-400 group-hover:bg-indigo-50 group-hover:text-indigo-600 transition-all duration-300">
-            <ArrowRight className="w-4 h-4 group-hover:-translate-x-1 transition-transform" />
+          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-100 text-xs font-bold">
+            <span className="text-slate-400 flex items-center gap-1.5 shrink-0">
+              <School className="w-3.5 h-3.5 text-indigo-500" />
+              الفصل
+            </span>
+            <span className="text-slate-700 truncate">{student.classes?.name || 'بدون فصل'}</span>
           </div>
         </div>
       </div>
-    </div>
+
+      {/* Footer */}
+      <div className="pt-3 border-t border-slate-100 w-full flex items-center justify-between text-xs font-black text-slate-500 group-hover:text-indigo-600 transition-colors">
+        <span className="flex items-center gap-2">
+          <span
+            className={cn(
+              "w-2 h-2 rounded-full shrink-0",
+              isLinkedToParent ? "bg-emerald-500" : "bg-rose-400"
+            )}
+          />
+          {isLinkedToParent ? 'مرتبط بولي أمر' : 'غير مرتبط'}
+        </span>
+        <ArrowRight className="w-4 h-4 group-hover:-translate-x-1 transition-transform" />
+      </div>
+    </button>
   );
 }
 
@@ -483,7 +481,7 @@ function AddStudentModal({ classes, user, onClose, onSuccess }: any) {
 
   return (
     <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-md flex items-center justify-center z-[100] p-3 sm:p-4 text-right animate-in fade-in" onClick={onClose}>
-      <div className="bg-white border border-slate-100 shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 sm:p-8 rounded-2xl sm:rounded-[40px] animate-in zoom-in-95 relative overflow-hidden" onClick={e => e.stopPropagation()}>
+      <div className="bg-white border border-slate-100 shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-5 sm:p-7 rounded-2xl sm:rounded-3xl animate-in zoom-in-95 relative" onClick={e => e.stopPropagation()}>
         <div className="absolute top-0 right-0 w-24 h-24 sm:w-32 sm:h-32 bg-indigo-50/50 rounded-bl-[80px] sm:rounded-bl-[100px]" />
         <h2 className="text-xl sm:text-2xl font-black text-slate-900 mb-6 sm:mb-8 tracking-tight relative z-10">إضافة طالب جديد</h2>
         <form onSubmit={handleSubmit} className="space-y-4 sm:space-y-6 relative z-10">
@@ -563,7 +561,7 @@ export function EditStudentModal({ student, classes, user, onClose, onSuccess }:
   
     return (
       <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-md flex items-center justify-center z-[100] p-3 sm:p-4 text-right animate-in fade-in" onClick={onClose}>
-        <div className="bg-white border border-slate-100 shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-6 sm:p-8 rounded-2xl sm:rounded-[40px] animate-in zoom-in-95 relative overflow-hidden" onClick={e => e.stopPropagation()}>
+        <div className="bg-white border border-slate-100 shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto p-5 sm:p-7 rounded-2xl sm:rounded-3xl animate-in zoom-in-95 relative" onClick={e => e.stopPropagation()}>
           <div className="absolute top-0 right-0 w-24 h-24 sm:w-32 sm:h-32 bg-indigo-50/50 rounded-bl-[80px] sm:rounded-bl-[100px]" />
           <h2 className="text-xl sm:text-2xl font-black text-slate-900 mb-6 sm:mb-8 tracking-tight relative z-10">تعديل بيانات الطالب</h2>
           <form onSubmit={handleSave} className="space-y-4 sm:space-y-6 relative z-10">

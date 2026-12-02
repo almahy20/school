@@ -183,18 +183,18 @@ export default function UsersManagementPage() {
 
   return (
     <>
-      <div className="flex flex-col gap-8 max-w-7xl mx-auto pb-28 md:pb-24 px-4 md:px-0 animate-in fade-in duration-500 text-right">
-        <header className="flex flex-col xl:flex-row xl:items-center justify-between gap-8 bg-white/40 backdrop-blur-md p-6 sm:p-8 md:p-12 rounded-3xl md:rounded-[48px] border border-white/50 shadow-xl shadow-slate-200/10 relative overflow-hidden group">
-          <div className="absolute top-0 right-0 w-64 h-64 bg-indigo-500/5 rounded-full blur-3xl -translate-y-1/2 translate-x-1/2 pointer-events-none" />
+      <div className="flex flex-col gap-6 max-w-7xl mx-auto pb-24 md:pb-12 px-2 sm:px-0 animate-in fade-in duration-500 text-right">
+        <header className="flex flex-col xl:flex-row xl:items-center justify-between gap-6 bg-white p-5 sm:p-7 rounded-2xl sm:rounded-3xl border border-slate-100 shadow-sm relative overflow-hidden group">
+          <div className="absolute top-0 right-0 w-48 h-48 bg-indigo-500/5 rounded-full blur-3xl -translate-y-1/2 translate-x-1/2 pointer-events-none" />
           
-          <div className="space-y-4 relative z-10 w-full xl:w-1/2">
-            <div className="flex items-center gap-4">
-              <div className="w-14 h-14 rounded-[22px] bg-slate-900 flex items-center justify-center text-white shadow-2xl rotate-3 group-hover:rotate-0 transition-all duration-500">
-                 <ShieldCheck className="w-7 h-7" />
+          <div className="space-y-3 relative z-10 w-full xl:w-1/2">
+            <div className="flex items-center gap-3.5">
+              <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-slate-900 flex items-center justify-center text-white shadow-md shrink-0">
+                 <ShieldCheck className="w-6 h-6" />
               </div>
-              <h1 className="text-3xl sm:text-4xl font-black text-slate-900 tracking-tight">إدارة المستخدمين والصلاحيات</h1>
+              <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">إدارة المستخدمين والصلاحيات</h1>
             </div>
-            <p className="text-slate-500 font-medium text-lg pr-1">تحكم كامل في الكادر التعليمي، الإداري، وأولياء الأمور داخل منظومة {currentUser?.schoolId && 'المدرسة'}.</p>
+            <p className="text-slate-500 font-bold text-xs sm:text-sm pr-1">تحكم كامل في الكادر التعليمي، الإداري، وأولياء الأمور داخل منظومة {currentUser?.schoolId && 'المدرسة'}.</p>
             
             {/* LINK COPYING SECTION */}
             {branding?.slug && (
@@ -231,12 +231,12 @@ export default function UsersManagementPage() {
           <div className="flex items-center gap-4 relative z-10 w-full xl:w-auto xl:justify-end">
             <Dialog open={showCreateDialog} onOpenChange={setShowCreateDialog}>
               <DialogTrigger asChild>
-                <Button className="h-16 px-8 rounded-3xl bg-slate-900 text-white font-black text-xs hover:scale-105 active:scale-95 transition-all gap-3 shadow-2xl shadow-slate-200">
-                  <UserPlus className="w-5 h-5 text-indigo-400" /> إضافة مستخدم جديد
+                <Button className="h-11 px-5 rounded-2xl bg-slate-900 text-white font-black text-xs sm:text-sm hover:bg-slate-800 transition-all gap-2.5 shadow-md">
+                  <UserPlus className="w-4 h-4 text-indigo-400" /> إضافة مستخدم جديد
                 </Button>
               </DialogTrigger>
-              <DialogContent className="sm:max-w-[500px] rounded-[40px] p-0 border-none bg-transparent">
-                 <div className="bg-white p-12 space-y-8 text-right rounded-[40px]">
+              <DialogContent className="sm:max-w-[500px] rounded-2xl sm:rounded-3xl p-0 border-none bg-transparent">
+                 <div className="bg-white p-6 sm:p-7 space-y-6 text-right rounded-2xl sm:rounded-3xl">
                     <DialogHeader>
                       <DialogTitle className="text-2xl font-black text-slate-900 leading-tight">إنشاء حساب جديد</DialogTitle>
                     </DialogHeader>
@@ -349,8 +349,8 @@ export default function UsersManagementPage() {
 
       {editingId && (
         <Dialog open={!!editingId} onOpenChange={() => setEditingId(null)}>
-           <DialogContent className="sm:max-w-[450px] rounded-[40px] p-0 border-none bg-transparent">
-             <div className="bg-white p-12 space-y-8 text-right rounded-[40px]">
+           <DialogContent className="sm:max-w-[450px] rounded-2xl sm:rounded-3xl p-0 border-none bg-transparent">
+             <div className="bg-white p-6 sm:p-7 space-y-6 text-right rounded-2xl sm:rounded-3xl">
                 <DialogHeader>
                   <DialogTitle className="text-2xl font-black text-slate-900 leading-tight">تعديل الملف الشخصي</DialogTitle>
                 </DialogHeader>
@@ -419,27 +419,27 @@ function ManagedUserCard({
   };
 
   return (
-    <div className="group premium-card p-0 overflow-hidden hover:scale-[1.02] transition-all duration-500 shadow-xl shadow-slate-200/20 text-right">
+    <div className="group bg-white rounded-3xl border border-slate-100 p-0 overflow-hidden shadow-sm hover:shadow-md hover:border-indigo-200 transition-all duration-300 text-right h-full flex flex-col">
        <div className={cn("h-1.5 w-full", roleColors[user.role] || "bg-slate-200")} />
-       <div className="p-8 space-y-6">
-          <div className="flex items-start justify-between">
-             <div className="flex items-center gap-4">
-                <div className="w-14 h-14 rounded-2xl bg-slate-50 flex items-center justify-center text-slate-200 border border-slate-100 group-hover:rotate-6 transition-transform">
-                   <Users className="w-7 h-7" />
+       <div className="p-5 space-y-5 flex-1 flex flex-col">
+          <div className="flex items-start justify-between gap-2">
+             <div className="flex items-center gap-3 min-w-0">
+                <div className="w-11 h-11 rounded-2xl bg-slate-50 flex items-center justify-center text-slate-400 border border-slate-100 shrink-0">
+                   <Users className="w-5 h-5" />
                 </div>
-                <div>
-                   <h3 className="text-xl font-black text-slate-900 group-hover:text-indigo-600 transition-colors leading-tight mb-1">{user.fullName}</h3>
-                   <div className="flex items-center gap-2">
-                      <Badge className={cn("rounded-lg px-2.5 py-0.5 font-black text-[8px] uppercase tracking-widest border-none", roleColors[user.role])}>
+                <div className="min-w-0">
+                   <h3 className="text-base sm:text-lg font-black text-slate-900 group-hover:text-indigo-600 transition-colors leading-snug line-clamp-2 min-h-[2.75rem] mb-1">{user.fullName}</h3>
+                   <div className="flex items-center gap-1.5 flex-wrap">
+                      <Badge className={cn("rounded-lg px-2 py-0.5 font-black text-[9px] border-none", roleColors[user.role])}>
                          {user.role === 'admin' ? 'مدير نظام' : user.role === 'teacher' ? 'معلم' : 'ولي أمر'}
                       </Badge>
-                      {isMe && <Badge className="rounded-lg bg-slate-900 text-white font-black text-[8px] uppercase px-2 py-0.5 border-none">أنت</Badge>}
+                      {isMe && <Badge className="rounded-lg bg-slate-900 text-white font-black text-[9px] px-2 py-0.5 border-none">أنت</Badge>}
                    </div>
                 </div>
              </div>
-             <div className="flex flex-col items-end gap-2">
+             <div className="flex flex-col items-end gap-2 shrink-0">
                 <Badge className={cn(
-                  "rounded-full px-2.5 py-0.5 text-[8px] font-black uppercase border-none",
+                  "rounded-full px-2.5 py-0.5 text-[9px] font-black border-none",
                   user.approvalStatus === 'approved' ? "bg-emerald-50 text-emerald-600" : user.approvalStatus === 'pending' ? "bg-amber-50 text-amber-600 animate-pulse" : "bg-rose-50 text-rose-600"
                 )}>
                    {user.approvalStatus === 'approved' ? 'مفعل' : user.approvalStatus === 'pending' ? 'قيد الانتظار' : 'مرفوض'}

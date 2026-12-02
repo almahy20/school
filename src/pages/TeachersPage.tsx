@@ -1,7 +1,7 @@
 import { useState, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useToast } from '@/components/ui/use-toast';
-import { useTeachers, useTeacherAction, useBranding, useAllClasses, useUpdateTeacher, type Teacher } from '@/hooks/queries';
+import { useAllTeachers, useTeacherAction, useBranding, useAllClasses, useUpdateTeacher, type Teacher } from '@/hooks/queries';
 import DataPagination from '@/components/ui/DataPagination';
 import {
   Phone, GraduationCap, Search, Briefcase, ShieldCheck, XCircle,
@@ -10,10 +10,10 @@ import {
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Badge } from '@/components/ui/badge';
 import { QueryStateHandler } from '@/components/QueryStateHandler';
 import PageHeader from '@/components/layout/PageHeader';
-import { formatLastSeenInfo, isRecentlyActive } from '@/utils/accountActivity';
+import { isRecentlyActive } from '@/utils/accountActivity';
+import { matchesArabic } from '@/utils/arabicSearch';
 
 const PAGE_SIZE = 15;
 type TeacherFilterMode = 'all' | 'unassigned' | 'active-24h';
@@ -27,17 +27,12 @@ export default function TeachersPage() {
   const [filterMode, setFilterMode] = useState<TeacherFilterMode>('all');
 
   const {
-    data: activeData,
+    data: allTeachersData = [],
     isLoading: loadingActive,
     error: errorActive,
     refetch: refetchActive,
     isRefetching: isRefetchingActive,
-  } = useTeachers(page, PAGE_SIZE, search, 'معتمد');
-
-  const {
-    data: pendingData,
-    refetch: refetchPending,
-  } = useTeachers(1, 100, '', 'معلق');
+  } = useAllTeachers();
 
   const { data: allClassesData } = useAllClasses();
   const allClasses: Array<{ id: string; name: string; teacher_id: string | null }> = useMemo(
@@ -47,34 +42,58 @@ export default function TeachersPage() {
   const { data: branding } = useBranding();
   const actionMutation = useTeacherAction();
 
-  const teachers = useMemo(() => {
-    return (activeData?.data || []).map((t) => ({
+  const teachersWithClasses = useMemo(() => {
+    return allTeachersData.map((t) => ({
       ...t,
       classes: allClasses.filter((c) => c.teacher_id === t.id).map((c) => ({ id: c.id, name: c.name })),
     }));
-  }, [activeData, allClasses]);
+  }, [allTeachersData, allClasses]);
 
-  const pendingTeachers = pendingData?.data || [];
-  const totalItems = activeData?.count || 0;
+  const approvedTeachers = useMemo(
+    () => teachersWithClasses.filter((t) => t.approval_status === 'approved'),
+    [teachersWithClasses],
+  );
+  const pendingTeachers = useMemo(
+    () => teachersWithClasses.filter((t) => t.approval_status === 'pending'),
+    [teachersWithClasses],
+  );
+  const totalItems = approvedTeachers.length;
 
   const totalAssignedClasses = useMemo(
-    () => teachers.reduce((acc, t) => acc + t.classes.length, 0),
-    [teachers],
+    () => approvedTeachers.reduce((acc, t) => acc + t.classes.length, 0),
+    [approvedTeachers],
   );
   const activeTodayCount = useMemo(
-    () => teachers.filter((t) => isRecentlyActive(t.last_seen, 24)).length,
-    [teachers],
+    () => approvedTeachers.filter((t) => isRecentlyActive(t.last_seen, 24)).length,
+    [approvedTeachers],
   );
   const unassignedCount = useMemo(
-    () => teachers.filter((t) => t.classes.length === 0).length,
-    [teachers],
+    () => approvedTeachers.filter((t) => t.classes.length === 0).length,
+    [approvedTeachers],
   );
 
   const filteredTeachers = useMemo(() => {
-    if (filterMode === 'unassigned') return teachers.filter((t) => t.classes.length === 0);
-    if (filterMode === 'active-24h') return teachers.filter((t) => isRecentlyActive(t.last_seen, 24));
-    return teachers;
-  }, [teachers, filterMode]);
+    const cleanSearch = search.trim();
+    const cleanPhone = cleanSearch.replace(/\D/g, '');
+
+    return approvedTeachers.filter((t) => {
+      if (filterMode === 'unassigned' && t.classes.length > 0) return false;
+      if (filterMode === 'active-24h' && !isRecentlyActive(t.last_seen, 24)) return false;
+
+      if (cleanSearch) {
+        const nameMatch = matchesArabic(t.full_name, cleanSearch);
+        const phoneMatch = cleanPhone.length >= 3 && Boolean(t.phone && t.phone.includes(cleanPhone));
+        if (!nameMatch && !phoneMatch) return false;
+      }
+
+      return true;
+    });
+  }, [approvedTeachers, filterMode, search]);
+
+  const paginatedTeachers = useMemo(() => {
+    const start = (page - 1) * PAGE_SIZE;
+    return filteredTeachers.slice(start, start + PAGE_SIZE);
+  }, [filteredTeachers, page]);
 
   const handleSearch = (val: string) => {
     setSearch(val);
@@ -94,7 +113,6 @@ export default function TeachersPage() {
         description: status === 'approved' ? 'تمت الموافقة على المعلم' : 'تم رفض الطلب',
       });
       refetchActive();
-      refetchPending();
     } catch (err: any) {
       toast({ title: 'خطأ', description: err.message, variant: 'destructive' });
     }
@@ -213,7 +231,7 @@ export default function TeachersPage() {
       <QueryStateHandler
         loading={loadingActive}
         error={errorActive}
-        data={activeData?.data || []}
+        data={approvedTeachers}
         onRetry={refetchActive}
         isRefetching={isRefetchingActive}
         loadingMessage="جاري مزامنة بيانات المعلمين..."
@@ -226,19 +244,17 @@ export default function TeachersPage() {
       >
         <div className="space-y-6">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-            {filteredTeachers.map((t) => (
+            {paginatedTeachers.map((t) => (
               <TeacherCard key={t.id} teacher={t} onClick={() => navigate(`/teachers/${t.id}`)} />
             ))}
           </div>
 
-          {filterMode === 'all' && (
-            <DataPagination
-              currentPage={page}
-              totalItems={totalItems}
-              pageSize={PAGE_SIZE}
-              onPageChange={setPage}
-            />
-          )}
+          <DataPagination
+            currentPage={page}
+            totalItems={filteredTeachers.length}
+            pageSize={PAGE_SIZE}
+            onPageChange={setPage}
+          />
         </div>
       </QueryStateHandler>
     </div>
@@ -289,7 +305,7 @@ function TeacherCard({
   teacher: Teacher & { classes: { id: string; name: string }[] };
   onClick: () => void;
 }) {
-  const seen = formatLastSeenInfo(teacher.last_seen);
+  const isOnline = isRecentlyActive(teacher.last_seen, 0.2);
 
   return (
     <button
@@ -297,56 +313,47 @@ function TeacherCard({
       className="text-right bg-white rounded-3xl border border-slate-100 p-5 shadow-sm hover:shadow-md hover:border-emerald-200 transition-all flex flex-col justify-between gap-4 group h-full"
     >
       <div className="space-y-3.5 w-full">
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-11 h-11 rounded-2xl bg-emerald-50 text-emerald-700 font-black text-sm flex items-center justify-center shrink-0 group-hover:bg-slate-900 group-hover:text-white transition-colors">
-              {teacher.full_name?.[0] || <GraduationCap className="w-5 h-5" />}
-            </div>
-            <div className="min-w-0">
-              <h3 className="text-sm font-black text-slate-900 truncate group-hover:text-emerald-700 transition-colors">
-                {teacher.full_name}
-              </h3>
-              <p className="text-[11px] font-bold text-slate-400 flex items-center gap-1 mt-0.5" dir="ltr">
-                <Phone className="w-3 h-3 shrink-0" />
-                {teacher.phone || 'غير مسجل'}
-              </p>
-            </div>
-          </div>
-
-          <Badge
-            className={cn(
-              'border-none font-black text-[10px] px-2 py-0.5 rounded-full shrink-0',
-              seen.isOnlineNow
-                ? 'bg-emerald-50 text-emerald-700'
-                : seen.isActiveToday
-                  ? 'bg-blue-50 text-blue-700'
-                  : 'bg-slate-100 text-slate-500',
+        {/* Top Row: Avatar + Full Readable Name */}
+        <div className="flex items-start gap-3 w-full">
+          <div className="relative w-11 h-11 rounded-2xl bg-emerald-50 text-emerald-700 font-black text-base flex items-center justify-center shrink-0 group-hover:bg-slate-900 group-hover:text-white transition-colors">
+            {teacher.full_name?.[0] || <GraduationCap className="w-5 h-5" />}
+            {isOnline && (
+              <span
+                title="نشط الآن"
+                className="absolute -top-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-500 border-2 border-white"
+              />
             )}
-          >
-            {seen.label}
-          </Badge>
+          </div>
+          <div className="min-w-0 flex-1 pt-0.5">
+            <h3 className="text-sm sm:text-base font-black text-slate-900 leading-snug line-clamp-2 min-h-[2.75rem] group-hover:text-emerald-700 transition-colors">
+              {teacher.full_name}
+            </h3>
+          </div>
         </div>
 
-        <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100 space-y-2">
-          <div className="flex items-center justify-between text-[11px] font-bold">
-            <span className="text-slate-500 flex items-center gap-1">
-              <School className="w-3.5 h-3.5 text-indigo-500" />
-              الفصول المسندة
-            </span>
-            <span className="font-black text-indigo-700">{teacher.classes.length} فصول</span>
-          </div>
-          {teacher.classes.length > 0 && (
-            <div className="flex flex-wrap gap-1">
-              {teacher.classes.slice(0, 2).map((c) => (
-                <Badge key={c.id} variant="secondary" className="bg-white border border-slate-200 text-[10px] font-bold px-2 py-0.5 rounded-lg">
-                  {c.name}
-                </Badge>
-              ))}
-              {teacher.classes.length > 2 && (
-                <span className="text-[10px] font-black text-slate-400 self-center">+{teacher.classes.length - 2}</span>
-              )}
-            </div>
-          )}
+        {/* Dedicated Clean Phone Row */}
+        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-100">
+          <span className="text-[11px] font-bold text-slate-400">الهاتف</span>
+          <span className="text-xs font-black text-slate-700 flex items-center gap-1.5" dir="ltr">
+            <Phone className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+            {teacher.phone || 'غير مسجل'}
+          </span>
+        </div>
+
+        {/* Assigned Classes — Count only for uniform card height */}
+        <div className="px-3.5 py-2.5 rounded-xl bg-slate-50/70 border border-slate-100 flex items-center justify-between gap-2 text-[11px] font-bold">
+          <span className="text-slate-500 flex items-center gap-1.5">
+            <School className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+            الفصول المسندة
+          </span>
+          <span
+            className={cn(
+              'font-black px-2 py-0.5 rounded-lg text-[11px]',
+              teacher.classes.length > 0 ? 'bg-indigo-50 text-indigo-700' : 'bg-slate-100 text-slate-500',
+            )}
+          >
+            {teacher.classes.length} {teacher.classes.length === 1 ? 'فصل' : 'فصول'}
+          </span>
         </div>
       </div>
 

@@ -26,38 +26,38 @@ export default function PageHeader({
   return (
     <header
       className={cn(
-        'flex flex-col md:flex-row md:items-center justify-between gap-6',
-        'bg-white/40 backdrop-blur-md p-5 sm:p-8 md:p-12',
-        'rounded-3xl sm:rounded-[40px] md:rounded-[48px] border border-white/50 shadow-xl shadow-slate-200/10',
+        'flex flex-col md:flex-row md:items-center justify-between gap-4 sm:gap-6',
+        'bg-white p-4 sm:p-6',
+        'rounded-2xl sm:rounded-3xl border border-slate-100 shadow-sm',
         'relative overflow-hidden group',
         className
       )}
     >
       {/* Decorative glow */}
-      <div className="absolute top-0 right-0 w-64 h-64 bg-indigo-500/5 rounded-full blur-3xl -translate-y-1/2 translate-x-1/2 pointer-events-none" />
+      <div className="absolute top-0 right-0 w-48 h-48 bg-indigo-500/5 rounded-full blur-3xl -translate-y-1/2 translate-x-1/2 pointer-events-none" />
 
-      <div className="flex items-center gap-4 sm:gap-5 relative z-10">
+      <div className="flex items-center gap-3.5 sm:gap-4 relative z-10 min-w-0">
         <div
           className={cn(
-            'w-12 h-12 sm:w-14 sm:h-14 rounded-2xl sm:rounded-[22px] flex items-center justify-center text-white',
-            'shadow-2xl rotate-3 group-hover:rotate-0 transition-all duration-500 shrink-0',
+            'w-11 h-11 sm:w-12 sm:h-12 rounded-2xl flex items-center justify-center text-white',
+            'shadow-md transition-transform duration-300 shrink-0',
             iconColor
           )}
         >
-          <Icon className="w-6 h-6 sm:w-7 sm:h-7" />
+          <Icon className="w-5 h-5 sm:w-6 sm:h-6" />
         </div>
-        <div>
-          <h1 className="text-2xl sm:text-3xl md:text-4xl font-black text-slate-900 tracking-tight leading-none mb-1">
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-2xl font-black text-slate-900 tracking-tight leading-snug">
             {title}
           </h1>
           {subtitle && (
-            <p className="text-slate-500 font-medium text-xs sm:text-sm">{subtitle}</p>
+            <p className="text-slate-500 font-bold text-xs sm:text-sm mt-0.5 truncate">{subtitle}</p>
           )}
         </div>
       </div>
 
       {action && (
-        <div className="relative z-10 flex items-center gap-4 w-full md:w-auto justify-start md:justify-end">
+        <div className="relative z-10 flex items-center gap-3 w-full md:w-auto justify-start md:justify-end">
           {action}
         </div>
       )}

@@ -190,11 +190,23 @@ function touchProfileLastSeen(userId: string | undefined | null) {
 
   const now = Date.now();
   const memPrev = lastSeenTouchCache.get(userId) || 0;
-  if (now - memPrev < LAST_SEEN_THROTTLE_MS) return;
+  let isFirstTouchInSession = false;
+
+  try {
+    const sessionKey = `last_seen_session_${userId}`;
+    if (!sessionStorage.getItem(sessionKey)) {
+      isFirstTouchInSession = true;
+      sessionStorage.setItem(sessionKey, String(now));
+    }
+  } catch {
+    // ignore storage errors
+  }
+
+  if (!isFirstTouchInSession && now - memPrev < LAST_SEEN_THROTTLE_MS) return;
 
   try {
     const storedPrev = Number(localStorage.getItem(`last_seen_touch_${userId}`) || '0');
-    if (now - storedPrev < LAST_SEEN_THROTTLE_MS) {
+    if (!isFirstTouchInSession && now - storedPrev < LAST_SEEN_THROTTLE_MS) {
       lastSeenTouchCache.set(userId, storedPrev);
       return;
     }

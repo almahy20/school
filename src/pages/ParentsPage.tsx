@@ -1,6 +1,6 @@
 import { useState, useMemo } from 'react';
 import { useToast } from '@/components/ui/use-toast';
-import { useParents, usePendingParents, useParentAction, useBranding, type Parent } from '@/hooks/queries';
+import { useAllParents, usePendingParents, useParentAction, useBranding, type Parent } from '@/hooks/queries';
 import DataPagination from '@/components/ui/DataPagination';
 import {
   Phone, User, Search, Users, ShieldCheck, XCircle, Clock,
@@ -9,11 +9,11 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Badge } from '@/components/ui/badge';
 import { QueryStateHandler } from '@/components/QueryStateHandler';
 import PageHeader from '@/components/layout/PageHeader';
 import { cn } from '@/lib/utils';
-import { formatLastSeenInfo, isRecentlyActive } from '@/utils/accountActivity';
+import { isRecentlyActive } from '@/utils/accountActivity';
+import { matchesArabic } from '@/utils/arabicSearch';
 
 const PAGE_SIZE = 15;
 type ParentFilterMode = 'all' | 'no-children' | 'active-24h';
@@ -27,12 +27,12 @@ export default function ParentsPage() {
   const [filterMode, setFilterMode] = useState<ParentFilterMode>('all');
 
   const {
-    data: parentsData,
+    data: allParents = [],
     isLoading: loading,
     error,
     refetch,
     isRefetching,
-  } = useParents(page, PAGE_SIZE, search, 'معتمد');
+  } = useAllParents();
 
   const {
     data: pendingParents = [],
@@ -42,27 +42,43 @@ export default function ParentsPage() {
   const { data: branding } = useBranding();
   const actionMutation = useParentAction();
 
-  const parents = useMemo(() => parentsData?.data || [], [parentsData?.data]);
-  const totalItems = parentsData?.count || 0;
+  const approvedParents = useMemo(
+    () => allParents.filter((p) => p.approval_status === 'approved'),
+    [allParents],
+  );
+  const totalItems = approvedParents.length;
 
   const noChildrenCount = useMemo(
-    () => parents.filter((p) => !p.children || p.children.length === 0).length,
-    [parents],
+    () => approvedParents.filter((p) => !p.children || p.children.length === 0).length,
+    [approvedParents],
   );
   const activeTodayCount = useMemo(
-    () => parents.filter((p) => isRecentlyActive(p.last_seen, 24)).length,
-    [parents],
+    () => approvedParents.filter((p) => isRecentlyActive(p.last_seen, 24)).length,
+    [approvedParents],
   );
 
   const filteredParents = useMemo(() => {
-    if (filterMode === 'no-children') {
-      return parents.filter((p) => !p.children || p.children.length === 0);
-    }
-    if (filterMode === 'active-24h') {
-      return parents.filter((p) => isRecentlyActive(p.last_seen, 24));
-    }
-    return parents;
-  }, [parents, filterMode]);
+    const cleanSearch = search.trim();
+    const cleanPhone = cleanSearch.replace(/\D/g, '');
+
+    return approvedParents.filter((p) => {
+      if (filterMode === 'no-children' && p.children && p.children.length > 0) return false;
+      if (filterMode === 'active-24h' && !isRecentlyActive(p.last_seen, 24)) return false;
+
+      if (cleanSearch) {
+        const nameMatch = matchesArabic(p.full_name, cleanSearch);
+        const phoneMatch = cleanPhone.length >= 3 && Boolean(p.phone && p.phone.includes(cleanPhone));
+        if (!nameMatch && !phoneMatch) return false;
+      }
+
+      return true;
+    });
+  }, [approvedParents, filterMode, search]);
+
+  const paginatedParents = useMemo(() => {
+    const start = (page - 1) * PAGE_SIZE;
+    return filteredParents.slice(start, start + PAGE_SIZE);
+  }, [filteredParents, page]);
 
   const handleAction = async (userId: string, status: 'approved' | 'rejected') => {
     try {
@@ -210,7 +226,7 @@ export default function ParentsPage() {
       <QueryStateHandler
         loading={loading}
         error={error}
-        data={parentsData?.data || []}
+        data={approvedParents}
         onRetry={refetch}
         isRefetching={isRefetching}
         loadingMessage="جاري مزامنة بيانات أولياء الأمور..."
@@ -223,19 +239,17 @@ export default function ParentsPage() {
       >
         <div className="space-y-6">
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-            {filteredParents.map((p) => (
+            {paginatedParents.map((p) => (
               <ParentCard key={p.id} parent={p} onClick={() => navigate(`/parents/${p.id}`)} />
             ))}
           </div>
 
-          {filterMode === 'all' && (
-            <DataPagination
-              currentPage={page}
-              totalItems={totalItems}
-              pageSize={PAGE_SIZE}
-              onPageChange={setPage}
-            />
-          )}
+          <DataPagination
+            currentPage={page}
+            totalItems={filteredParents.length}
+            pageSize={PAGE_SIZE}
+            onPageChange={setPage}
+          />
         </div>
       </QueryStateHandler>
     </div>
@@ -256,7 +270,7 @@ function StatTile({
   onClick?: () => void;
 }) {
   const toneMap = {
-    slate: 'bg-white border-slate-100 text-slate-900 icon-bg:bg-slate-100',
+    slate: 'bg-white border-slate-100 text-slate-900',
     emerald: 'bg-white border-emerald-100 text-slate-900',
     amber: 'bg-amber-50/70 border-amber-200 text-amber-950',
     rose: 'bg-rose-50/60 border-rose-200 text-rose-950',
@@ -291,7 +305,7 @@ function StatTile({
 }
 
 function ParentCard({ parent, onClick }: { parent: Parent; onClick: () => void }) {
-  const seen = formatLastSeenInfo(parent.last_seen);
+  const isOnline = isRecentlyActive(parent.last_seen, 0.2);
   const children = parent.children || [];
 
   return (
@@ -300,46 +314,47 @@ function ParentCard({ parent, onClick }: { parent: Parent; onClick: () => void }
       className="text-right bg-white rounded-3xl border border-slate-100 p-5 shadow-sm hover:shadow-md hover:border-indigo-200 transition-all flex flex-col justify-between gap-4 group h-full"
     >
       <div className="space-y-3.5 w-full">
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-11 h-11 rounded-2xl bg-indigo-50 text-indigo-600 font-black text-sm flex items-center justify-center shrink-0 group-hover:bg-slate-900 group-hover:text-white transition-colors">
-              {parent.full_name?.[0] || <User className="w-5 h-5" />}
-            </div>
-            <div className="min-w-0">
-              <h3 className="text-sm font-black text-slate-900 truncate group-hover:text-indigo-600 transition-colors">
-                {parent.full_name || 'بدون اسم'}
-              </h3>
-              <p className="text-[11px] font-bold text-slate-400 flex items-center gap-1 mt-0.5" dir="ltr">
-                <Phone className="w-3 h-3 shrink-0" />
-                {parent.phone || 'غير مسجل'}
-              </p>
-            </div>
-          </div>
-          <Badge
-            className={cn(
-              'border-none font-black text-[10px] px-2 py-0.5 rounded-full shrink-0',
-              seen.isOnlineNow
-                ? 'bg-emerald-50 text-emerald-700'
-                : seen.isActiveToday
-                  ? 'bg-blue-50 text-blue-700'
-                  : 'bg-slate-100 text-slate-500',
+        {/* Top Row: Avatar + Full Readable Name */}
+        <div className="flex items-start gap-3 w-full">
+          <div className="relative w-11 h-11 rounded-2xl bg-indigo-50 text-indigo-600 font-black text-base flex items-center justify-center shrink-0 group-hover:bg-slate-900 group-hover:text-white transition-colors">
+            {parent.full_name?.[0] || <User className="w-5 h-5" />}
+            {isOnline && (
+              <span
+                title="نشط الآن"
+                className="absolute -top-0.5 -right-0.5 w-3 h-3 rounded-full bg-emerald-500 border-2 border-white"
+              />
             )}
-          >
-            {seen.label}
-          </Badge>
+          </div>
+          <div className="min-w-0 flex-1 pt-0.5">
+            <h3 className="text-sm sm:text-base font-black text-slate-900 leading-snug line-clamp-2 min-h-[2.75rem] group-hover:text-indigo-600 transition-colors">
+              {parent.full_name || 'بدون اسم'}
+            </h3>
+          </div>
         </div>
 
-        <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100 flex items-center justify-between gap-2">
-          <span className="text-[11px] font-bold text-slate-500">الأبناء المرتبطون</span>
-          {children.length > 0 ? (
-            <span className="text-xs font-black text-indigo-700 bg-indigo-50 px-2.5 py-0.5 rounded-lg">
-              {children.length} {children.length === 1 ? 'طالب' : 'طلاب'}
-            </span>
-          ) : (
-            <span className="text-[11px] font-black text-rose-600 bg-rose-50 px-2 py-0.5 rounded-lg">
-              غير مرتبط
-            </span>
-          )}
+        {/* Dedicated Clean Phone Row */}
+        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-100">
+          <span className="text-[11px] font-bold text-slate-400">الهاتف</span>
+          <span className="text-xs font-black text-slate-700 flex items-center gap-1.5" dir="ltr">
+            <Phone className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+            {parent.phone || 'غير مسجل'}
+          </span>
+        </div>
+
+        {/* Linked Children — Count only for uniform card height */}
+        <div className="px-3.5 py-2.5 rounded-xl bg-slate-50/70 border border-slate-100 flex items-center justify-between gap-2 text-[11px] font-bold">
+          <span className="text-slate-500 flex items-center gap-1.5">
+            <Users className="w-3.5 h-3.5 text-indigo-500 shrink-0" />
+            الأبناء المرتبطون
+          </span>
+          <span
+            className={cn(
+              'font-black px-2 py-0.5 rounded-lg text-[11px]',
+              children.length > 0 ? 'bg-indigo-50 text-indigo-700' : 'bg-rose-50 text-rose-600',
+            )}
+          >
+            {children.length > 0 ? `${children.length} ${children.length === 1 ? 'طالب' : 'طلاب'}` : '0 طلاب'}
+          </span>
         </div>
       </div>
 

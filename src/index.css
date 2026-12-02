@@ -154,13 +154,8 @@
     max-width: 100%;
   }
   
-  /* Better touch targets */
+  /* Prevent text overflow on mobile without stretching compact icons/badges */
   @media (max-width: 768px) {
-    button, a, [role="button"] {
-      @apply min-h-[44px] min-w-[44px];
-    }
-    
-    /* Prevent text overflow */
     h1, h2, h3, h4, h5, h6 {
       @apply break-words;
       overflow-wrap: break-word;
@@ -268,7 +263,7 @@
   }
 
   .premium-card {
-    @apply bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 shadow-sm hover:shadow-md transition-all duration-300 rounded-2xl p-4 md:p-6 relative overflow-hidden;
+    @apply bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 shadow-sm hover:shadow-md transition-all duration-300 rounded-2xl sm:rounded-3xl p-4 sm:p-5 relative overflow-hidden;
   }
   
   .premium-card::before {

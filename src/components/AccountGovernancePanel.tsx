@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import {
   Clock, Bell, Smartphone, Shield, Key, EyeOff, Eye,
-  Trash2, ShieldCheck, Ban, CheckCircle, Send, Loader2
+  Trash2, ShieldCheck, Ban, CheckCircle, Send, Loader2,
+  ArrowRight, Edit2, Mail, Phone, Copy, Calendar, Info
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
@@ -17,7 +18,182 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
 import type { AccountActivityStats } from '@/hooks/queries/useAccountActivity';
-import { formatLastSeenInfo } from '@/utils/accountActivity';
+import { formatLastSeenInfo, pickLatestTimestamp } from '@/utils/accountActivity';
+
+// ─── Consistent Detail Header (Parents & Teachers) ────────────────────────────
+
+interface AccountDetailHeaderProps {
+  name: string;
+  roleLabel: string;
+  approvalStatus: 'approved' | 'pending' | 'rejected';
+  accentClass?: string;
+  avatarFallback?: string;
+  onBack: () => void;
+  backTitle: string;
+  onEdit?: () => void;
+  onSendMessage?: () => void;
+  messageButtonLabel?: string;
+}
+
+export function AccountDetailHeader({
+  name,
+  roleLabel,
+  approvalStatus,
+  accentClass = 'from-slate-900 via-slate-800 to-slate-900',
+  avatarFallback,
+  onBack,
+  backTitle,
+  onEdit,
+  onSendMessage,
+  messageButtonLabel = 'إرسال رسالة تنبيه',
+}: AccountDetailHeaderProps) {
+  const statusConfig =
+    approvalStatus === 'rejected'
+      ? { label: 'حساب موقوف', badgeClass: 'bg-rose-500/20 text-rose-200 border-rose-400/30' }
+      : approvalStatus === 'pending'
+        ? { label: 'قيد المراجعة', badgeClass: 'bg-amber-500/20 text-amber-200 border-amber-400/30' }
+        : { label: 'حساب معتمد', badgeClass: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/30' };
+
+  return (
+    <header
+      className={cn(
+        'bg-gradient-to-l border border-white/10 shadow-xl p-5 sm:p-6 rounded-3xl flex flex-col sm:flex-row sm:items-center justify-between gap-4',
+        accentClass,
+      )}
+    >
+      <div className="flex items-start sm:items-center gap-3.5 min-w-0 flex-1">
+        <button
+          type="button"
+          onClick={onBack}
+          className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-white/10 hover:bg-white/20 text-white flex items-center justify-center transition-colors shrink-0"
+          title={backTitle}
+        >
+          <ArrowRight className="w-5 h-5" />
+        </button>
+
+        <div className="w-12 h-12 sm:w-14 sm:h-14 rounded-2xl bg-white/15 border border-white/20 text-white flex items-center justify-center shrink-0 font-black text-xl">
+          {avatarFallback || name?.[0] || 'م'}
+        </div>
+
+        <div className="min-w-0 flex-1 space-y-1.5">
+          <h1 className="text-lg sm:text-2xl font-black text-white leading-snug break-words">
+            {name}
+          </h1>
+          <div className="flex items-center gap-2 flex-wrap">
+            <Badge className={cn('border font-bold text-[11px] px-2.5 py-0.5 rounded-full', statusConfig.badgeClass)}>
+              {statusConfig.label}
+            </Badge>
+            <span className="text-[11px] font-bold text-white/60">{roleLabel}</span>
+          </div>
+        </div>
+      </div>
+
+      {(onEdit || onSendMessage) && (
+        <div className="flex items-center gap-2.5 flex-wrap sm:shrink-0">
+          {onEdit && (
+            <Button
+              type="button"
+              onClick={onEdit}
+              variant="secondary"
+              className="h-10 px-4 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/15 font-bold text-xs gap-2"
+            >
+              <Edit2 className="w-3.5 h-3.5" />
+              تعديل البيانات
+            </Button>
+          )}
+          {onSendMessage && (
+            <Button
+              type="button"
+              onClick={onSendMessage}
+              className="h-10 px-4 rounded-xl bg-white text-slate-900 hover:bg-slate-100 font-black text-xs gap-2"
+            >
+              <Mail className="w-3.5 h-3.5 text-indigo-600" />
+              {messageButtonLabel}
+            </Button>
+          )}
+        </div>
+      )}
+    </header>
+  );
+}
+
+// ─── Consistent Basic Info & Contact Card ─────────────────────────────────────
+
+interface AccountBasicInfoCardProps {
+  phone?: string | null;
+  createdAt?: string | null;
+  onCopyPhone?: () => void;
+}
+
+export function AccountBasicInfoCard({ phone, createdAt, onCopyPhone }: AccountBasicInfoCardProps) {
+  const formattedCreatedAt = createdAt
+    ? new Date(createdAt).toLocaleDateString('ar-EG', {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+      })
+    : 'غير محدد';
+
+  return (
+    <section className="bg-white border border-slate-100 p-5 sm:p-6 rounded-3xl shadow-sm space-y-4" dir="rtl">
+      <div className="flex items-center gap-3 pb-3 border-b border-slate-100">
+        <div className="w-10 h-10 rounded-xl bg-indigo-50 flex items-center justify-center text-indigo-600 shrink-0">
+          <Info className="w-5 h-5" />
+        </div>
+        <div>
+          <h2 className="text-base font-black text-slate-900">البيانات الأساسية والتواصل</h2>
+          <p className="text-[11px] font-bold text-slate-400">بيانات الحساب والتواصل المباشر</p>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="p-4 rounded-2xl bg-slate-50 border border-slate-100 flex items-center justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-[11px] font-bold text-slate-400">رقم الهاتف</p>
+            <p className="text-sm font-black text-slate-900 mt-1" dir="ltr">
+              {phone || 'غير مسجل'}
+            </p>
+          </div>
+          {phone && (
+            <div className="flex items-center gap-1.5 shrink-0">
+              <a
+                href={`tel:${phone}`}
+                title="اتصال هاتفي"
+                className="w-9 h-9 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200/70 flex items-center justify-center transition-colors"
+              >
+                <Phone className="w-4 h-4" />
+              </a>
+              {onCopyPhone && (
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  onClick={onCopyPhone}
+                  className="w-9 h-9 rounded-xl bg-white border border-slate-200 text-slate-600 hover:text-indigo-600"
+                  title="نسخ الرقم"
+                >
+                  <Copy className="w-4 h-4" />
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="p-4 rounded-2xl bg-slate-50 border border-slate-100 flex items-center gap-3">
+          <div className="w-9 h-9 rounded-xl bg-white border border-slate-200/80 flex items-center justify-center text-indigo-600 shrink-0">
+            <Calendar className="w-4 h-4" />
+          </div>
+          <div>
+            <p className="text-[11px] font-bold text-slate-400">تاريخ التسجيل</p>
+            <p className="text-sm font-black text-slate-900 mt-0.5">{formattedCreatedAt}</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// ─── Account Activity Card ────────────────────────────────────────────────────
 
 interface AccountActivityCardProps {
   lastSeen?: string | null;
@@ -26,15 +202,20 @@ interface AccountActivityCardProps {
 }
 
 export function AccountActivityCard({ lastSeen, stats, isLoading }: AccountActivityCardProps) {
-  const seenInfo = formatLastSeenInfo(lastSeen);
+  const effectiveLastSeen = pickLatestTimestamp(
+    lastSeen,
+    stats?.effectiveActivityAt,
+    stats?.lastSignInAt,
+  );
+  const seenInfo = formatLastSeenInfo(effectiveLastSeen);
   const total = stats?.totalNotifications ?? 0;
   const read = stats?.readNotifications ?? 0;
   const readPct = total > 0 ? Math.round((read / total) * 100) : 0;
   const pushCount = stats?.pushDevicesCount ?? 0;
 
   return (
-    <section className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-100 shadow-sm space-y-5" dir="rtl">
-      <div className="flex items-center justify-between pb-3 border-b border-slate-100">
+    <section className="bg-white rounded-3xl p-5 sm:p-6 border border-slate-100 shadow-sm space-y-4" dir="rtl">
+      <div className="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-blue-50 flex items-center justify-center text-blue-600 shrink-0">
             <Clock className="w-5 h-5" />
@@ -44,14 +225,15 @@ export function AccountActivityCard({ lastSeen, stats, isLoading }: AccountActiv
             <p className="text-[11px] font-bold text-slate-400">آخر ظهور وتفاعل الإشعارات</p>
           </div>
         </div>
+
         <Badge
           className={cn(
-            'border-none font-black text-[10px] px-2.5 py-1 rounded-full flex items-center gap-1.5',
+            'border-none font-black text-[10px] px-2.5 py-1 rounded-full flex items-center gap-1.5 shrink-0',
             seenInfo.isOnlineNow
               ? 'bg-emerald-50 text-emerald-700'
               : seenInfo.isActiveToday
                 ? 'bg-blue-50 text-blue-700'
-                : 'bg-slate-100 text-slate-500'
+                : 'bg-slate-100 text-slate-500',
           )}
         >
           <span
@@ -61,30 +243,32 @@ export function AccountActivityCard({ lastSeen, stats, isLoading }: AccountActiv
                 ? 'bg-emerald-500 animate-pulse'
                 : seenInfo.isActiveToday
                   ? 'bg-blue-500'
-                  : 'bg-slate-400'
+                  : 'bg-slate-400',
             )}
           />
-          {seenInfo.label}
+          {isLoading && !effectiveLastSeen ? 'جاري الفحص...' : seenInfo.label}
         </Badge>
       </div>
 
       {/* Last Seen & Registered Push Devices */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div className="p-4 rounded-2xl bg-slate-50 border border-slate-100 space-y-1">
-          <div className="flex items-center gap-1.5 text-[10px] font-black text-slate-400">
+        <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100 space-y-1">
+          <p className="text-[11px] font-bold text-slate-400 flex items-center gap-1.5">
             <Clock className="w-3.5 h-3.5 text-blue-500" />
             آخر نشاط مسجل
-          </div>
-          <p className="text-sm font-black text-slate-900">{seenInfo.exactDate}</p>
+          </p>
+          <p className="text-xs sm:text-sm font-black text-slate-900">
+            {isLoading && !effectiveLastSeen ? 'جاري التحميل...' : seenInfo.exactDate}
+          </p>
         </div>
 
-        <div className="p-4 rounded-2xl bg-slate-50 border border-slate-100 space-y-1">
-          <div className="flex items-center gap-1.5 text-[10px] font-black text-slate-400">
+        <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100 space-y-1">
+          <p className="text-[11px] font-bold text-slate-400 flex items-center gap-1.5">
             <Smartphone className="w-3.5 h-3.5 text-indigo-500" />
-            أجهزة الإشعارات
-          </div>
-          <p className={cn('text-sm font-black', pushCount > 0 ? 'text-emerald-700' : 'text-amber-600')}>
-            {isLoading ? '...' : pushCount > 0 ? `مفعّل (${pushCount} جهاز)` : 'غير مفعّل بعد'}
+            إشعارات الهاتف
+          </p>
+          <p className={cn('text-xs sm:text-sm font-black', pushCount > 0 ? 'text-emerald-700' : 'text-amber-600')}>
+            {isLoading ? '...' : pushCount > 0 ? `مفعّلة (${pushCount} جهاز)` : 'غير مفعّلة بعد'}
           </p>
         </div>
       </div>
@@ -139,6 +323,8 @@ export function AccountActivityCard({ lastSeen, stats, isLoading }: AccountActiv
   );
 }
 
+// ─── Account Governance Card ──────────────────────────────────────────────────
+
 interface AccountGovernanceCardProps {
   roleLabel: string;
   accountName: string;
@@ -179,7 +365,7 @@ export function AccountGovernanceCard({
 
   return (
     <>
-      <section className="bg-slate-900 text-white rounded-3xl p-5 sm:p-6 shadow-lg space-y-5" dir="rtl">
+      <section className="bg-slate-900 text-white rounded-3xl p-5 sm:p-6 shadow-lg space-y-4" dir="rtl">
         <div className="flex items-center justify-between pb-3 border-b border-white/10">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-white/10 flex items-center justify-center text-white shrink-0">
@@ -198,7 +384,7 @@ export function AccountGovernanceCard({
                 ? 'bg-rose-500/20 text-rose-300'
                 : isPending
                   ? 'bg-amber-500/20 text-amber-300'
-                  : 'bg-emerald-500/20 text-emerald-300'
+                  : 'bg-emerald-500/20 text-emerald-300',
             )}
           >
             {isSuspended ? 'حساب موقوف' : isPending ? 'قيد المراجعة' : 'حساب نشط'}
@@ -225,7 +411,7 @@ export function AccountGovernanceCard({
                 'h-9 px-3.5 rounded-xl text-xs font-black shrink-0 gap-1.5',
                 isSuspended || isPending
                   ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
-                  : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-400/20'
+                  : 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-400/20',
               )}
             >
               {statusPending ? (

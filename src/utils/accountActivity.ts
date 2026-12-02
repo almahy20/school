@@ -3,10 +3,32 @@ export interface LastSeenInfo {
   exactDate: string;
   isOnlineNow: boolean;
   isActiveToday: boolean;
+  hasRecordedActivity: boolean;
 }
 
 /**
- * Formats an ISO `last_seen` timestamp into a crisp Arabic relative label + exact date.
+ * Returns the newest valid ISO timestamp from any number of optional candidates.
+ */
+export function pickLatestTimestamp(
+  ...timestamps: Array<string | null | undefined>
+): string | null {
+  let latestValue: string | null = null;
+  let latestMs = -Infinity;
+
+  for (const candidate of timestamps) {
+    if (!candidate) continue;
+    const ms = new Date(candidate).getTime();
+    if (!Number.isNaN(ms) && ms > latestMs) {
+      latestMs = ms;
+      latestValue = candidate;
+    }
+  }
+
+  return latestValue;
+}
+
+/**
+ * Formats an ISO `last_seen` / `last_sign_in_at` timestamp into an Arabic relative label + exact date.
  */
 export function formatLastSeenInfo(lastSeen?: string | null): LastSeenInfo {
   if (!lastSeen) {
@@ -15,6 +37,7 @@ export function formatLastSeenInfo(lastSeen?: string | null): LastSeenInfo {
       exactDate: 'غير مسجل',
       isOnlineNow: false,
       isActiveToday: false,
+      hasRecordedActivity: false,
     };
   }
 
@@ -25,6 +48,7 @@ export function formatLastSeenInfo(lastSeen?: string | null): LastSeenInfo {
       exactDate: 'غير مسجل',
       isOnlineNow: false,
       isActiveToday: false,
+      hasRecordedActivity: false,
     };
   }
 
@@ -59,6 +83,7 @@ export function formatLastSeenInfo(lastSeen?: string | null): LastSeenInfo {
     exactDate,
     isOnlineNow: diffMins < 10,
     isActiveToday: diffHours < 24,
+    hasRecordedActivity: true,
   };
 }
 

@@ -253,4 +253,12 @@ CREATE POLICY "conv_admin_insert" ON public.conversations
     OR (school_id = get_auth_school_id() AND get_auth_role() = 'admin')
   );
 
+-- 7. Backfill profiles.last_seen from real auth.users.last_sign_in_at for existing accounts
+UPDATE public.profiles p
+SET last_seen = u.last_sign_in_at
+FROM auth.users u
+WHERE p.id = u.id
+  AND u.last_sign_in_at IS NOT NULL
+  AND (p.last_seen IS NULL OR u.last_sign_in_at > p.last_seen);
+
 NOTIFY pgrst, 'reload schema';

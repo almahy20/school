@@ -164,49 +164,51 @@ function ClassCard({ classItem, onClick }: { classItem: ClassItem; onClick: () =
   const percentage = Math.min((classItem.student_count || 0) / capacity * 100, 100);
 
   return (
-    <div 
-      className="group premium-card p-0 overflow-hidden hover:translate-y-[-4px] hover:shadow-xl transition-all duration-300 text-right cursor-pointer" 
+    <button
+      type="button"
+      className="group bg-white rounded-3xl border border-slate-100 p-5 shadow-sm hover:shadow-md hover:border-indigo-200 transition-all duration-300 text-right cursor-pointer h-full flex flex-col justify-between gap-4 w-full"
       onClick={onClick}
     >
-      <div className="p-6 flex flex-col gap-4">
-        {/* Header: icon only */}
-        <div className="flex items-start justify-between">
-          <div className="w-12 h-12 rounded-2xl bg-indigo-50 flex items-center justify-center text-indigo-600 transition-all group-hover:bg-indigo-600 group-hover:text-white group-hover:rotate-6 shadow-inner shrink-0">
-            <School className="w-6 h-6" />
+      <div className="space-y-3.5 w-full">
+        {/* Header: avatar + title */}
+        <div className="flex items-start gap-3 w-full">
+          <div className="w-11 h-11 rounded-2xl bg-indigo-50 flex items-center justify-center text-indigo-600 transition-colors group-hover:bg-slate-900 group-hover:text-white shrink-0">
+            <School className="w-5 h-5" />
+          </div>
+          <div className="min-w-0 flex-1 pt-0.5">
+            <h3 className="text-sm sm:text-base font-black text-slate-900 group-hover:text-indigo-600 transition-colors leading-snug line-clamp-2 min-h-[2.75rem]">
+              {classItem.name}
+            </h3>
           </div>
         </div>
 
-        {/* Name + Teacher */}
-        <div>
-          <h3 className="text-xl font-black text-slate-900 mb-1 group-hover:text-indigo-600 transition-colors leading-tight">
-            {classItem.name}
-          </h3>
-          <div className="flex items-center gap-2 text-slate-400">
-            <User className="w-3.5 h-3.5 shrink-0" />
-            <span className="text-xs font-semibold truncate">{classItem.teacher_name}</span>
-          </div>
+        {/* Teacher row */}
+        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50 border border-slate-100 text-xs font-bold">
+          <span className="text-slate-400 flex items-center gap-1.5 shrink-0">
+            <User className="w-3.5 h-3.5 text-indigo-500" />
+            المعلم
+          </span>
+          <span className="text-slate-700 truncate">{classItem.teacher_name}</span>
         </div>
 
         {/* Student count + progress */}
-        <div className="space-y-2 pt-1">
+        <div className="space-y-2 pt-0.5">
           <div className="flex justify-between items-center text-[11px] font-bold">
-            <span className="text-slate-400">الطلاب</span>
-            <span className={cn("font-black text-sm", percentage > 90 ? "text-rose-500" : "text-indigo-600")}>
+            <span className="text-slate-400">عدد الطلاب</span>
+            <span className={cn("font-black text-xs", percentage > 90 ? "text-rose-500" : "text-indigo-600")}>
               {classItem.student_count !== undefined ? classItem.student_count : '...'} / {capacity}
             </span>
           </div>
           <Progress value={percentage} className="h-1.5 bg-slate-100" />
         </div>
-
-        {/* CTA */}
-        <div className="pt-2 border-t border-slate-50">
-          <div className="h-10 rounded-xl bg-slate-900 text-white font-black group-hover:bg-indigo-600 transition-all flex items-center justify-center gap-2 text-sm">
-            استعراض الفصل
-            <ArrowRight className="w-4 h-4 opacity-60 group-hover:translate-x-[-3px] transition-transform" />
-          </div>
-        </div>
       </div>
-    </div>
+
+      {/* Footer CTA */}
+      <div className="pt-3 border-t border-slate-100 w-full flex items-center justify-between text-xs font-black text-slate-500 group-hover:text-indigo-600 transition-colors">
+        <span>استعراض الفصل والطلاب</span>
+        <ArrowRight className="w-4 h-4 group-hover:-translate-x-1 transition-transform" />
+      </div>
+    </button>
   );
 }
 
@@ -214,15 +216,15 @@ function ClassCard({ classItem, onClick }: { classItem: ClassItem; onClick: () =
 function ModalShell({ onClose, children }: { onClose: () => void; children: React.ReactNode }) {
   return (
     <div 
-      className="fixed inset-0 bg-slate-900/60 backdrop-blur-md flex items-center justify-center z-[100001] p-4 text-right animate-in fade-in" 
+      className="fixed inset-0 bg-slate-900/60 backdrop-blur-md flex items-center justify-center z-[100001] p-3 sm:p-4 text-right animate-in fade-in" 
       onClick={onClose}
     >
       <div 
-        className="bg-white w-full max-w-lg rounded-[48px] shadow-2xl shadow-slate-900/20 animate-in zoom-in-95 duration-300 relative overflow-hidden" 
+        className="bg-white w-full max-w-lg rounded-2xl sm:rounded-3xl shadow-2xl shadow-slate-900/20 animate-in zoom-in-95 duration-300 relative overflow-hidden" 
         onClick={e => e.stopPropagation()}
       >
         {/* Decorative accent */}
-        <div className="absolute top-0 right-0 w-48 h-48 bg-indigo-50/60 rounded-full blur-3xl -translate-y-1/2 translate-x-1/2 pointer-events-none" />
+        <div className="absolute top-0 right-0 w-40 h-40 bg-indigo-50/60 rounded-full blur-3xl -translate-y-1/2 translate-x-1/2 pointer-events-none" />
         {children}
       </div>
     </div>

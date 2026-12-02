@@ -4,7 +4,7 @@ import { useAuth } from '@/contexts/AuthContext';
 import { useToast } from '@/components/ui/use-toast';
 import { 
   CreditCard, Search, Plus, TrendingUp, Wallet, Clock, User,
-  CheckCircle, AlertCircle, Download, MoreHorizontal, Calendar,
+  CheckCircle, AlertCircle, Download, Calendar,
   Users, Trash2, Edit2, ChevronDown
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
@@ -344,58 +344,52 @@ function StudentFeeCard({ student, onAddPayment, onAddFee, term, onEditFee }: an
   const config = statusConfig[status] || statusConfig.unpaid;
 
   return (
-    <div className="group premium-card p-0 overflow-hidden hover:translate-y-[-4px] transition-all duration-500 text-right h-full flex flex-col">
-       <div className="p-6 space-y-6 flex-1 flex flex-col">
-          <div className="flex items-center justify-between">
-             <Badge className={cn("px-3 py-1 rounded-lg font-black text-[9px] border-none", config.color)}>
+    <div className="group bg-white rounded-3xl border border-slate-100 p-5 shadow-sm hover:shadow-md hover:border-indigo-200 transition-all duration-300 text-right h-full flex flex-col justify-between gap-4">
+       <div className="space-y-3.5 flex-1 flex flex-col">
+          <div className="flex items-center justify-between gap-2">
+             <Badge className={cn("px-2.5 py-1 rounded-lg font-black text-[10px] border-none", config.color)}>
                 {config.label}
              </Badge>
-             <div className="flex items-center gap-2">
-                <span className="text-[9px] font-black text-slate-300 uppercase">{student.classes?.name || 'فصل عام'}</span>
+             <span className="text-[11px] font-bold text-slate-400 truncate">{student.classes?.name || 'فصل عام'}</span>
+          </div>
+
+          <div className="flex items-start gap-3">
+             <div className="w-11 h-11 rounded-2xl bg-indigo-50 flex items-center justify-center text-indigo-600 group-hover:bg-slate-900 group-hover:text-white transition-colors shrink-0">
+                <User className="w-5 h-5" />
+             </div>
+             <div className="min-w-0 flex-1">
+                <h3 className="text-sm sm:text-base font-black text-slate-900 leading-snug line-clamp-2 min-h-[2.75rem]">{student.name}</h3>
+                <p className="text-[11px] font-bold text-indigo-500 mt-0.5 truncate">{term}</p>
              </div>
           </div>
 
-          <div className="flex items-center gap-4">
-             <div className="w-12 h-12 rounded-2xl bg-slate-50 flex items-center justify-center text-slate-300 group-hover:bg-slate-900 group-hover:text-white transition-all shadow-inner">
-                <User className="w-6 h-6" />
+          <div className="grid grid-cols-2 gap-3">
+             <div className="p-3 rounded-2xl bg-slate-50 border border-slate-100">
+                <p className="text-[10px] font-bold text-slate-400 mb-0.5">المبلغ المطلوب</p>
+                <p className="text-sm font-black text-slate-900">{Number(fee?.amount_due || 0).toLocaleString()} <span className="text-[10px] text-slate-400">ج.م</span></p>
              </div>
-             <div className="min-w-0">
-                <h3 className="text-base font-black text-slate-900 truncate mb-1">{student.name}</h3>
-                <p className="text-[10px] font-black text-indigo-500 uppercase tracking-widest">{term}</p>
+             <div className="p-3 rounded-2xl bg-indigo-50/40 border border-indigo-100/60">
+                <p className="text-[10px] font-bold text-indigo-500 mb-0.5">المبلغ المسدد</p>
+                <p className="text-sm font-black text-indigo-700">{Number(fee?.amount_paid || 0).toLocaleString()} <span className="text-[10px] text-indigo-400">ج.م</span></p>
              </div>
           </div>
+       </div>
 
-          <div className="grid grid-cols-2 gap-4">
-             <div className="p-4 rounded-2xl bg-slate-50 border border-slate-100">
-                <p className="text-[8px] font-black text-slate-400 uppercase tracking-widest mb-1">المبلغ المطلوب</p>
-                <p className="text-sm font-black text-slate-900">{Number(fee?.amount_due || 0).toLocaleString()} <span className="text-[9px] opacity-40">ج.م</span></p>
-             </div>
-             <div className="p-4 rounded-2xl bg-indigo-50/30 border border-indigo-100/50">
-                <p className="text-[8px] font-black text-indigo-400 uppercase tracking-widest mb-1">المبلغ المسدد</p>
-                <p className="text-sm font-black text-indigo-600">{Number(fee?.amount_paid || 0).toLocaleString()} <span className="text-[9px] opacity-40">ج.م</span></p>
-             </div>
-          </div>
-
-          <div className="flex gap-3 pt-2 mt-auto">
-             {fee ? (
-               <Button onClick={onAddPayment} className="flex-1 h-11 rounded-xl bg-slate-900 text-white font-black hover:bg-indigo-600 transition-all text-xs gap-2">
-                  <Plus className="w-4 h-4" /> إضافة دفعة
-               </Button>
-             ) : (
-               <Button onClick={onAddFee} className="flex-1 h-11 rounded-xl bg-indigo-600 text-white font-black hover:bg-indigo-700 transition-all text-xs gap-2">
-                  <CreditCard className="w-4 h-4" /> إنشاء مطالبة مالية
-               </Button>
-             )}
-             {fee ? (
-               <Button onClick={onEditFee} variant="ghost" className="h-11 px-4 rounded-xl bg-slate-50 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 transition-all">
-                  <Edit2 className="w-5 h-5" />
-               </Button>
-             ) : (
-               <Button variant="ghost" className="h-11 px-4 rounded-xl bg-slate-50 text-slate-400 hover:text-slate-900 transition-all">
-                  <MoreHorizontal className="w-5 h-5" />
-               </Button>
-             )}
-          </div>
+       <div className="flex gap-2.5 pt-3 border-t border-slate-100">
+          {fee ? (
+            <Button onClick={onAddPayment} className="flex-1 h-10 rounded-xl bg-slate-900 text-white font-black hover:bg-indigo-600 transition-all text-xs gap-1.5">
+               <Plus className="w-4 h-4" /> إضافة دفعة
+            </Button>
+          ) : (
+            <Button onClick={onAddFee} className="flex-1 h-10 rounded-xl bg-indigo-600 text-white font-black hover:bg-indigo-700 transition-all text-xs gap-1.5">
+               <CreditCard className="w-4 h-4" /> إنشاء مطالبة مالية
+            </Button>
+          )}
+          {fee && (
+            <Button onClick={onEditFee} variant="outline" className="h-10 px-3.5 rounded-xl border-slate-200 text-slate-600 hover:text-indigo-600 hover:bg-indigo-50 transition-all" title="تعديل المطالبة">
+               <Edit2 className="w-4 h-4" />
+            </Button>
+          )}
        </div>
     </div>
   );
@@ -436,7 +430,7 @@ function PaymentModal({ fee, studentId, studentName, selectedTerm, onClose, onSu
 
   return (
     <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-md flex items-center justify-center z-[100] p-4 text-right animate-in fade-in" onClick={onClose}>
-      <div className="bg-white border border-slate-100 shadow-2xl w-full max-w-md p-8 rounded-[40px] animate-in zoom-in-95 relative" onClick={e => e.stopPropagation()}>
+      <div className="bg-white border border-slate-100 shadow-2xl w-full max-w-md p-6 sm:p-7 rounded-2xl sm:rounded-3xl animate-in zoom-in-95 relative" onClick={e => e.stopPropagation()}>
         <h2 className="text-xl font-black text-slate-900 mb-6">تسجيل دفعة مالية</h2>
         <div className="p-4 bg-slate-50 rounded-2xl mb-6">
            <p className="text-[10px] font-black text-slate-400 uppercase mb-1">اسم الطالب</p>
@@ -481,7 +475,7 @@ function FeeModal({ studentId, studentName, fee, isEditing, user, selectedTerm, 
 
   return (
     <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-md flex items-center justify-center z-[100] p-4 text-right animate-in fade-in" onClick={onClose}>
-      <div className="bg-white border border-slate-100 shadow-2xl w-full max-w-md p-8 rounded-[40px] animate-in zoom-in-95 relative" onClick={e => e.stopPropagation()}>
+      <div className="bg-white border border-slate-100 shadow-2xl w-full max-w-md p-6 sm:p-7 rounded-2xl sm:rounded-3xl animate-in zoom-in-95 relative" onClick={e => e.stopPropagation()}>
         <h2 className="text-xl font-black text-slate-900 mb-2">ضبط المطالبة المالية الثابتة</h2>
         <p className="text-[10px] font-bold text-indigo-500 mb-6 uppercase tracking-widest">هذا المبلغ سيطبق كقيمة مطلوبة في كل الشهور</p>
         
@@ -529,7 +523,7 @@ function GenerateTermFeesModal({ user, term, students, onClose, onSuccess }: any
 
   return (
     <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-md flex items-center justify-center z-[100] p-4 text-right animate-in fade-in" onClick={onClose}>
-      <div className="bg-white border border-slate-100 shadow-2xl w-full max-w-md p-8 rounded-[40px] animate-in zoom-in-95 relative" onClick={e => e.stopPropagation()}>
+      <div className="bg-white border border-slate-100 shadow-2xl w-full max-w-md p-6 sm:p-7 rounded-2xl sm:rounded-3xl animate-in zoom-in-95 relative" onClick={e => e.stopPropagation()}>
         <h2 className="text-xl font-black text-slate-900 mb-6">ضبط مطالبات جماعية</h2>
         <div className="p-5 rounded-2xl bg-indigo-50 border border-indigo-100 mb-6">
            <p className="text-xs font-bold text-indigo-600 leading-relaxed">سيتم تحديث "المطالبة المالية الثابتة" لجميع الطلاب المسجلين. هذا المبلغ سيظهر كقيمة مطلوبة في كل الشهور.</p>

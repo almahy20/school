@@ -1,9 +1,10 @@
-import { useState, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useAuth } from '@/contexts/AuthContext';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
-import { Send, Loader2, Users, ArrowRight, MessageSquare } from 'lucide-react';
+import { Send, Loader2, Users, ArrowRight } from 'lucide-react';
+import { ChatRoomShell } from '@/components/chat/ChatRoomShell';
 import {
   useClassChatMessages,
   useSendClassChatMessage,
@@ -86,9 +87,15 @@ export default function ClassChatRoomPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resolvedRoomId]);
 
+  const scrollToBottom = useCallback((behavior: ScrollBehavior = 'smooth') => {
+    requestAnimationFrame(() => {
+      bottomRef.current?.scrollIntoView({ behavior, block: 'end' });
+    });
+  }, []);
+
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages.length]);
+    scrollToBottom('smooth');
+  }, [messages.length, scrollToBottom]);
 
   // اسم الغرفة من الكاش
   const room = parentRooms.find(r => r.id === roomId);
@@ -103,12 +110,9 @@ export default function ClassChatRoomPage() {
   };
 
   return (
-    <div
-      dir="rtl"
-      className="flex flex-col h-full w-full min-h-0 bg-slate-50 overflow-hidden"
-    >
+    <ChatRoomShell onKeyboardResize={() => scrollToBottom('auto')}>
         {/* Header */}
-        <div className="shrink-0 flex items-center gap-3 px-5 py-3 bg-white border-b border-slate-100 shadow-sm z-20 sticky top-0">
+        <div className="shrink-0 flex items-center gap-3 px-4 sm:px-5 py-3 bg-white border-b border-slate-100 shadow-xs z-20">
           <button
             onClick={() => navigate(-1)}
             className="p-1.5 rounded-xl hover:bg-slate-100 text-slate-400 transition-colors shrink-0"
@@ -180,6 +184,7 @@ export default function ClassChatRoomPage() {
             <div className="flex items-end gap-2">
               <textarea
                 value={text}
+                onFocus={() => scrollToBottom('auto')}
                 onChange={e => setText(e.target.value)}
                 onKeyDown={e => {
                   if (e.key === 'Enter' && !e.shiftKey) {
@@ -215,6 +220,6 @@ export default function ClassChatRoomPage() {
             )}
           </div>
         </div>
-      </div>
-      );
+    </ChatRoomShell>
+  );
 }
