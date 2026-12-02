@@ -35,16 +35,43 @@ export default function AcademyExportSettings() {
   const isAdmin = user?.role === 'admin' || user?.isSuperAdmin;
   const hasSchool = Boolean(user?.schoolId);
 
+  const schoolClasses = useMemo(
+    () => (user?.schoolId ? classesList.filter((c) => c.school_id === user.schoolId) : []),
+    [classesList, user?.schoolId],
+  );
+
   const anyInclude = includes.grades || includes.statistics || includes.roster;
   const periodSelected = period === 'monthly' ? Boolean(month && year) : Boolean(year);
   const canExport = Boolean(isAdmin && hasSchool && periodSelected && anyInclude && !isExporting);
 
   const classNamesPreview = useMemo(
-    () => classesList.map((c) => c.name).slice(0, 6).join('، '),
-    [classesList],
+    () => schoolClasses.map((c) => c.name).slice(0, 6).join('، '),
+    [schoolClasses],
   );
 
   if (!isAdmin) return null;
+
+  // مدير/مشرف عام بلا أكاديمية مرتبطة: بطاقة توضيحية بدلاً من زر معطّل بلا سبب
+  if (!hasSchool) {
+    return (
+      <div
+        className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 rounded-2xl sm:rounded-3xl shadow-sm p-5 sm:p-6 text-right"
+        dir="rtl"
+      >
+        <div className="flex items-center gap-3">
+          <div className="w-11 h-11 rounded-2xl bg-indigo-50 dark:bg-indigo-950/30 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0">
+            <FileArchive className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">تصدير بيانات الأكاديمية</h2>
+            <p className="text-xs font-medium text-amber-600 dark:text-amber-400 mt-0.5">
+              لا توجد أكاديمية مرتبطة بحسابك — اربط حسابك بأكاديمية لتفعيل التصدير
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const handleExport = async () => {
     if (!user?.schoolId || !canExport) return;
@@ -215,7 +242,7 @@ export default function AcademyExportSettings() {
           {classNamesPreview && (
             <p className="text-[11px] font-medium text-slate-400 leading-relaxed" title={classNamesPreview}>
               الفصول المشمولة: {classNamesPreview}
-              {classesList.length > 6 ? ' وغيرها' : ''}
+              {schoolClasses.length > 6 ? ' وغيرها' : ''}
             </p>
           )}
         </div>

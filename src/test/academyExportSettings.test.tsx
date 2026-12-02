@@ -98,6 +98,7 @@ const mockProfiles = [
 ];
 
 let supabaseFail = false;
+let parentLinksFail = false;
 const slowAttendance = { current: false };
 
 type Op = { method: string; args: unknown[] };
@@ -138,7 +139,11 @@ vi.mock('@/integrations/supabase/client', () => ({
             return { data: mockAttendance, error: null };
           });
         case 'student_parents':
-          return makeChain(() => ({ data: mockParentLinks, error: null }));
+          return makeChain(() =>
+            parentLinksFail
+              ? { data: null, error: { message: 'فشل تحميل روابط أولياء الأمور' } }
+              : { data: mockParentLinks, error: null },
+          );
         case 'profiles':
           return makeChain((ops) => {
             const usedIn = ops.some((op) => op.method === 'in');
@@ -168,6 +173,7 @@ beforeAll(() => {
 beforeEach(() => {
   vi.clearAllMocks();
   supabaseFail = false;
+  parentLinksFail = false;
   slowAttendance.current = false;
   capturedDownload = '';
   mockUser = {
@@ -267,5 +273,29 @@ describe('AcademyExportSettings (تصدير بيانات الأكاديمية)',
     });
     expect(zipGenerateAsyncSpy).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: /تصدير/ })).not.toBeDisabled();
+  });
+
+  it('يعرض toast خطأ عند فشل روابط أولياء الأمور (لا تصدير صامت ببيانات ناقصة)', async () => {
+    parentLinksFail = true;
+    renderCard();
+
+    selectPeriod('monthly', '5', '2026');
+    fireEvent.click(screen.getByRole('button', { name: /تصدير/ }));
+
+    await waitFor(() => {
+      expect(toastErrorSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(zipGenerateAsyncSpy).not.toHaveBeenCalled();
+  });
+
+  it('يعرض رسالة توضيحية للمشرف العام بلا أكاديمية مرتبطة بدلاً من زر معطّل صامت', () => {
+    mockUser = { ...mockUser, role: 'superadmin', isSuperAdmin: true, schoolId: null };
+    renderCard();
+
+    expect(screen.getByText('تصدير بيانات الأكاديمية')).toBeInTheDocument();
+    expect(
+      screen.getByText(/لا توجد أكاديمية مرتبطة بحسابك/),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /تصدير/ })).not.toBeInTheDocument();
   });
 });

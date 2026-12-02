@@ -102,3 +102,16 @@
 - `npm run lint` — ✅ 0 أخطاء (9 تحذيرات react-refresh/only-export-components موجودة مسبقًا في ملفات أخرى غير متعلقة بالتغيير).
 - `npx vitest run src/test/academyExportSettings.test.tsx` — ✅ 4/4.
 - الاختبارات القائمة `settingsPage.test.tsx` و`cardGradesExportModal.test.tsx` — ✅ ضمن الـ 177.
+
+## ملاحظة التحقق (Iteration 2 — تصحيح ملاحظات المراجعة)
+صُحّحت الملاحظات الخمس من review-doc.md:
+1. فحص خطأ `student_parents` و`profiles` (المعلمين) في `fetchExportData` — يُرمى استثناء الآن (toast خطأ بدلاً من تصدير صامت ببيانات ناقصة) + اختبار للحالة.
+2. المشرف العام بلا schoolId يرى بطاقة توضيحية «لا توجد أكاديمية مرتبطة بحسابك» بدلاً من زر معطّل صامت + اختبار، ومعاينة الفصول صارت مفلترة بمدرسة المستخدم.
+3. تقسيم استعلامات `.in()` (روابط أولياء الأمور وملفاتهم) إلى دفعات من 100 معرّف ودمج النتائج.
+4. الكشف الشامل للطلاب يُلتقط بدقة pixelRatio 1 (خيار `pixelRatio` جديد في `renderSheetToPdfBlob`) لتقليل استهلاك الذاكرة.
+5. اختبار جديد `src/test/renderPdfPagination.test.ts` يغطي تقطيع الصفحات (canvas 1000×4000 → 3 صفحات A4، addPage×2) والحالة ضمن صفحة واحدة.
+
+### ما تم تشغيله ونتائجه (على الشجرة النهائية لهذه المراجعة)
+- `npm run build` — ✅ نجاح (verify-app-entry + vite build، ~34s).
+- `npm test` (vitest run) — ✅ 20 ملف / 181 اختبار كلها ناجحة (منها `academyExportSettings.test.tsx` 6 حالات و`renderPdfPagination.test.ts` 2 حالات). ظهر فشل عابر واحد لاختبار توقيت في `settingsPage.test.tsx` في تشغيل واحد ثم نجح مستقلاً وفي التشغيل الكامل التالي (نفس الفلَيك المذكور في Iteration 1، غير متكرر وغير مرتبط بالتغييرات).
+- `npm run lint` — ✅ 0 أخطاء (9 تحذيرات react-refresh موجودة مسبقًا في ملفات أخرى).

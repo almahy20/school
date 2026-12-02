@@ -81,6 +81,7 @@ export function buildTableHtml(headers: string[], rows: (string | number)[][]): 
 export async function renderElementToPdfBlob(
   element: HTMLElement,
   orientation: 'portrait' | 'landscape' = 'portrait',
+  pixelRatio = 2,
 ): Promise<Blob> {
   if (document.fonts && (document.fonts as FontFaceSet).ready) {
     try {
@@ -93,9 +94,9 @@ export async function renderElementToPdfBlob(
   const docWidth = element.scrollWidth || 1200;
   const docHeight = element.scrollHeight || 800;
 
-  const pixelRatio = 2;
+  const pixelRatioToUse = Math.max(1, pixelRatio);
   const captureOptions = {
-    pixelRatio,
+    pixelRatio: pixelRatioToUse,
     backgroundColor: '#ffffff',
     width: docWidth,
     height: docHeight,
@@ -116,7 +117,7 @@ export async function renderElementToPdfBlob(
     } catch {
       const { default: html2canvasFallback } = await import('html2canvas');
       canvas = await html2canvasFallback(element, {
-        scale: pixelRatio,
+        scale: pixelRatioToUse,
         useCORS: true,
         backgroundColor: '#ffffff',
         logging: false,
@@ -172,6 +173,8 @@ export interface SheetRenderOptions {
   rows: (string | number)[][];
   widthPx: number;
   orientation: 'portrait' | 'landscape';
+  /** دقة الالتقاط (الافتراضي 2)؛ استخدم 1 للكشوف الطويلة لتقليل استهلاك الذاكرة */
+  pixelRatio?: number;
 }
 
 /**
@@ -193,7 +196,7 @@ export async function renderSheetToPdfBlob(options: SheetRenderOptions): Promise
   });
 
   try {
-    return await renderElementToPdfBlob(handle.element, options.orientation);
+    return await renderElementToPdfBlob(handle.element, options.orientation, options.pixelRatio);
   } finally {
     handle.dispose();
   }

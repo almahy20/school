@@ -1,0 +1,41 @@
+{
+  "verdict": "CHANGES_REQUESTED",
+  "findings": [
+    {
+      "label": "أخطاء استعلامات أولياء الأمور/المعلمين غير مُتحقق منها",
+      "severity": "medium",
+      "confidence": "confirmed",
+      "issue": "في fetchExportData، خطأ استعلام student_parents واستعلام عدّ المعلمين لا يُفحص؛ عند فشلهما يخرج الكشف الشامل بأسماء أولياء أمور '—' وعدد معلمين 0 وكأن التصدير نجح.",
+      "action": "تحقق من error في linksRes وteachersRes وارمِ استثناء أو أظهر تنبيهاً بأن البيانات ناقصة."
+    },
+    {
+      "label": "بطاقة معطّلة بلا تفسير للمشرف العام بلا schoolId",
+      "severity": "medium",
+      "confidence": "confirmed",
+      "issue": "canExport يتطلب hasSchool لكن لا رسالة تشرح سبب تعطيل الزر؛ المشرف العام بلا مدرسة مرتبطة يصل لطريق مسدود صامت. كما أن useAllClasses للمشرف العام تجلب فصول كل المدارس فتظهر في المعاينة.",
+      "action": "أخفِ البطاقة أو اعرض رسالة توضح غياب الأكاديمية المرتبطة عند عدم وجود schoolId."
+    },
+    {
+      "label": "استعلام in واحد لكل معرّفات الطلاب",
+      "severity": "medium",
+      "confidence": "likely",
+      "issue": "استعلام .in('student_id', [...]) بقائمة واحدة قد يتجاوز حدود طول URL في PostgREST مع مئات/آلاف الطلاب (UUIDs بطول 36 حرفاً).",
+      "action": "قسّم معرّفات الطلاب إلى دفعات (مثلاً 100 لكل استعلام) وادمج النتائج."
+    },
+    {
+      "label": "رندر الكشف الشامل كجدول واحد بدقة مضاعفة",
+      "severity": "low",
+      "confidence": "likely",
+      "issue": "جدول كل الطلاب في canvas واحد بـ pixelRatio 2 قد يستهلك ذاكرة كبيرة على الأجهزة الضعيفة/اللوحية.",
+      "action": "جرّب pixelRatio 1 أو قسّم الكشف إلى صفحات قبل الالتقاط."
+    },
+    {
+      "label": "مسار تقطيع الصفحات غير مُختبر",
+      "severity": "low",
+      "confidence": "confirmed",
+      "issue": "منطق تقسيم الـ canvas على صفحات A4 في renderElementToPdfBlob لا تغطيه أي حالة اختبار لأن toCanvas مُmock بالكامل.",
+      "action": "أضف اختباراً بـ canvas mock بارتفاع يتجاوز صفحة واحدة للتحقق من pxPerPage والتقطيع."
+    }
+  ],
+  "reviewDoc": "d:\\البرمجه\\مشاريع\\school-master\\.agents\\tasks\\review-doc.md"
+}

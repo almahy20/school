@@ -135,7 +135,7 @@ export async function fetchExportData(
       .eq('role', 'teacher'),
   ]);
 
-  const classesErr = classesRes.error || studentsRes.error || gradesRes.error || attendanceRes.error;
+  const classesErr = classesRes.error || studentsRes.error || gradesRes.error || attendanceRes.error || teachersRes.error;
   if (classesErr) {
     throw new Error((classesErr as { message?: string }).message || 'فشل تحميل بيانات الأكاديمية');
   }
@@ -146,32 +146,47 @@ export async function fetchExportData(
   const attendance = (attendanceRes.data || []) as ExportAttendanceRow[];
   const teacherCount = teachersRes.count || 0;
 
-  // روابط أولياء الأمور ثم ملفاتهم الشخصية
+  // روابط أولياء الأمور ثم ملفاتهم الشخصية (بدفعات لتجنب حدود طول URL في PostgREST)
+  const IN_BATCH_SIZE = 100;
+  function chunk<T>(list: T[], size: number): T[][] {
+    const out: T[][] = [];
+    for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+    return out;
+  }
+
   const studentIds = students.map((s) => s.id);
   const parentNamesByStudent = new Map<string, string>();
   const parentPhonesByStudent = new Map<string, string>();
 
   if (studentIds.length > 0) {
-    const linksRes = await supabase
-      .from('student_parents')
-      .select('student_id, parent_id')
-      .in('student_id', studentIds);
-    const links = (linksRes.data || []) as { student_id: string; parent_id: string }[];
+    const links: { student_id: string; parent_id: string }[] = [];
+    for (const batch of chunk(studentIds, IN_BATCH_SIZE)) {
+      const linksRes = await supabase
+        .from('student_parents')
+        .select('student_id, parent_id')
+        .in('student_id', batch);
+      if (linksRes.error) {
+        throw new Error((linksRes.error as { message?: string }).message || 'فشل تحميل روابط أولياء الأمور');
+      }
+      links.push(...((linksRes.data || []) as { student_id: string; parent_id: string }[]));
+    }
 
     const parentIds = Array.from(new Set(links.map((l) => l.parent_id))).filter(Boolean);
     const parentsById = new Map<string, { full_name: string | null; phone: string | null }>();
 
     if (parentIds.length > 0) {
-      const profilesRes = await supabase
-        .from('profiles')
-        .select('id, full_name, phone')
-        .in('id', parentIds);
-      if (profilesRes.error) {
-        throw new Error((profilesRes.error as { message?: string }).message || 'فشل تحميل بيانات أولياء الأمور');
+      for (const batch of chunk(parentIds, IN_BATCH_SIZE)) {
+        const profilesRes = await supabase
+          .from('profiles')
+          .select('id, full_name, phone')
+          .in('id', batch);
+        if (profilesRes.error) {
+          throw new Error((profilesRes.error as { message?: string }).message || 'فشل تحميل بيانات أولياء الأمور');
+        }
+        (profilesRes.data || []).forEach((p: any) => {
+          parentsById.set(p.id, { full_name: p.full_name, phone: p.phone });
+        });
       }
-      (profilesRes.data || []).forEach((p: any) => {
-        parentsById.set(p.id, { full_name: p.full_name, phone: p.phone });
-      });
     }
 
     links.forEach((l) => {
@@ -324,6 +339,8 @@ async function buildStudentsRosterPdf(data: ExportData, periodLabel: string): Pr
     rows,
     widthPx: 900,
     orientation: 'portrait',
+    // الكشف الشامل قد يضم مئات الصفوف — دقة 1 تقلل استهلاك ذاكرة الالتقاط على الأجهزة الضعيفة
+    pixelRatio: 1,
   });
 }
 
