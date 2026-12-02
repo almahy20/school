@@ -1,12 +1,13 @@
 import JSZip from 'jszip';
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { renderSheetToPdfBlob } from './renderPdf';
+import { renderSheetToPdfBlob, type SheetSection } from './renderPdf';
 
 // ────────────────────────────────────────────────────────────────────────────
 // تجميع أرشيف "تصدير بيانات الأكاديمية": ZIP يحوي PDFs
-//   grades/<اسم-الفصل>.pdf — كشف درجات لكل فصل
-//   statistics.pdf          — إحصائيات الأكاديمية
-//   students-roster.pdf     — كشف شامل للطلاب وأولياء أمورهم
+//   grades/<اسم-الفصل>.pdf      — كشف درجات لكل فصل
+//   rosters/<اسم-الفصل>.pdf     — كشف أسماء طلاب الفصل وأرقام أولياء أمورهم
+//   attendance/<اسم-الفصل>.pdf  — كشف حضور/غياب شهري أو سنوي لكل فصل
+//   statistics.pdf              — إحصائيات الأكاديمية
 // ────────────────────────────────────────────────────────────────────────────
 
 export type ExportPeriod = 'monthly' | 'yearly';
@@ -15,6 +16,7 @@ export interface ExportIncludes {
   grades: boolean;
   statistics: boolean;
   roster: boolean;
+  attendance: boolean;
 }
 
 export interface ExportAcademyArchiveOptions {
@@ -68,6 +70,11 @@ interface ExportData {
   teacherCount: number;
 }
 
+const MONTH_NAMES_AR = [
+  'يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو',
+  'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر',
+];
+
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
 }
@@ -76,17 +83,22 @@ function sanitizeFileName(name: string): string {
   return String(name).replace(/[/\\?%*:|"<>]/g, '_').trim() || 'فصل';
 }
 
+function daysInMonth(year: number, month: number): number {
+  return new Date(year, month, 0).getDate();
+}
+
 function resolvePeriod(period: ExportPeriod, month: number | undefined, year: number) {
   if (period === 'monthly') {
     if (!month || month < 1 || month > 12) {
       throw new Error('يرجى اختيار شهر صحيح للتصدير الشهري');
     }
-    const lastDay = new Date(year, month, 0).getDate();
+    const lastDay = daysInMonth(year, month);
     return {
       startDate: `${year}-${pad2(month)}-01`,
       endDate: `${year}-${pad2(month)}-${pad2(lastDay)}`,
       fileName: `academy-export-${year}-${pad2(month)}.zip`,
       label: `تقرير شهر ${month} / ${year}`,
+      months: [month],
     };
   }
   return {
@@ -94,6 +106,7 @@ function resolvePeriod(period: ExportPeriod, month: number | undefined, year: nu
     endDate: `${year}-12-31`,
     fileName: `academy-export-${year}.zip`,
     label: `تقرير العام ${year}`,
+    months: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
   };
 }
 
@@ -274,8 +287,7 @@ async function buildClassGradesPdf(
   return renderSheetToPdfBlob({
     title: `كشف درجات فصل: ${cls.name}`,
     subtitle: `${periodLabel} — عدد الطلاب: ${students.length}`,
-    headers,
-    rows,
+    sections: [{ headers, rows }],
     widthPx,
     orientation: 'landscape',
   });
@@ -298,7 +310,6 @@ async function buildStatisticsPdf(data: ExportData, periodLabel: string): Promis
     ];
   });
 
-  const headers = ['م', 'البند', 'القيمة'];
   const rows: (string | number)[][] = [
     ['عدد الطلاب', data.students.length],
     ['عدد الفصول', data.classes.length],
@@ -314,32 +325,90 @@ async function buildStatisticsPdf(data: ExportData, periodLabel: string): Promis
   return renderSheetToPdfBlob({
     title: 'إحصائيات الأكاديمية',
     subtitle: periodLabel,
-    headers,
-    rows: rows.map((r, i) => [i + 1, ...r]),
+    sections: [{ headers: ['م', 'البند', 'القيمة'], rows: rows.map((r, i) => [i + 1, ...r]) }],
     widthPx: 820,
     orientation: 'portrait',
   });
 }
 
-async function buildStudentsRosterPdf(data: ExportData, periodLabel: string): Promise<Blob> {
-  const classNameById = new Map(data.classes.map((c) => [c.id, c.name] as const));
-
-  const rows = data.students.map((student, idx) => [
+/** كشف أسماء طلاب فصل واحد مع أرقام أولياء أمورهم (ملف لكل فصل داخل rosters/) */
+async function buildClassRosterPdf(
+  classLabel: string,
+  students: ExportStudentRow[],
+  data: ExportData,
+  periodLabel: string,
+): Promise<Blob> {
+  const rows = students.map((student, idx) => [
     idx + 1,
     student.name,
-    student.classes?.name || (student.class_id ? classNameById.get(student.class_id) || '—' : 'بدون فصل'),
     data.parentNamesByStudent.get(student.id) || '—',
     data.parentPhonesByStudent.get(student.id) || student.parent_phone || '—',
   ]);
 
   return renderSheetToPdfBlob({
-    title: 'كشف شامل بكل الطلاب وأولياء أمورهم',
-    subtitle: `${periodLabel} — عدد الطلاب: ${data.students.length}`,
-    headers: ['م', 'اسم الطالب', 'الفصل', 'اسم ولي الأمر', 'رقم ولي الأمر'],
-    rows,
+    title: `كشف طلاب فصل: ${classLabel}`,
+    subtitle: `${periodLabel} — عدد الطلاب: ${students.length}`,
+    sections: [{ headers: ['م', 'اسم الطالب', 'اسم ولي الأمر', 'رقم ولي الأمر'], rows }],
     widthPx: 900,
     orientation: 'portrait',
-    // الكشف الشامل قد يضم مئات الصفوف — دقة 1 تقلل استهلاك ذاكرة الالتقاط على الأجهزة الضعيفة
+    pixelRatio: 1,
+  });
+}
+
+// علامات الحضور المختصرة داخل خلايا كشف الغياب
+const ATTENDANCE_MARKS: Record<string, string> = {
+  present: '✓',
+  absent: '✗',
+  late: 'ت',
+  excused: 'ع',
+};
+
+/**
+ * كشف حضور/غياب لفصل واحد: صف لكل طالب، عمود لكل يوم من الشهر (أو
+ * قسم لكل شهر في التصدير السنوي)، مع ✓/✗ حسب بيانات جدول attendance.
+ */
+async function buildClassAttendancePdf(
+  cls: ExportClassRow,
+  students: ExportStudentRow[],
+  data: ExportData,
+  opts: { months: number[]; year: number; periodLabel: string },
+): Promise<Blob> {
+  const statusByStudentDate = new Map<string, string>();
+  data.attendance.forEach((a) => {
+    if (a.date) statusByStudentDate.set(`${a.student_id}|${a.date}`, String(a.status || ''));
+  });
+
+  const sections: SheetSection[] = opts.months.map((month) => {
+    const days = daysInMonth(opts.year, month);
+    const headers = ['اسم الطالب', ...Array.from({ length: days }, (_, i) => i + 1), '✓', '✗'];
+
+    const rows = students.map((student) => {
+      let present = 0;
+      let absent = 0;
+      const marks: string[] = [];
+      for (let day = 1; day <= days; day += 1) {
+        const dateStr = `${opts.year}-${pad2(month)}-${pad2(day)}`;
+        const status = statusByStudentDate.get(`${student.id}|${dateStr}`) || '';
+        if (status === 'present') present += 1;
+        else if (status === 'absent') absent += 1;
+        marks.push(ATTENDANCE_MARKS[status] || '');
+      }
+      return [student.name, ...marks, present, absent];
+    });
+
+    return {
+      heading: `شهر ${MONTH_NAMES_AR[month - 1]} ${opts.year}`,
+      headers,
+      rows,
+    };
+  });
+
+  return renderSheetToPdfBlob({
+    title: `كشف حضور وغياب فصل: ${cls.name}`,
+    subtitle: `${opts.periodLabel} — عدد الطلاب: ${students.length} — ✓ حاضر ✗ غائب ت متأخر ع مستأذ`,
+    sections,
+    widthPx: 1400,
+    orientation: 'landscape',
     pixelRatio: 1,
   });
 }
@@ -350,15 +419,20 @@ export async function exportAcademyArchive(
   options: ExportAcademyArchiveOptions,
 ): Promise<ExportAcademyArchiveResult> {
   const { supabase, schoolId, period, month, year, includes } = options;
-  const { startDate, endDate, fileName, label } = resolvePeriod(period, month, year);
+  const { startDate, endDate, fileName, label, months } = resolvePeriod(period, month, year);
 
   const data = await fetchExportData(supabase, schoolId, startDate, endDate);
 
   const zip = new JSZip();
 
+  const classStudentGroups = data.classes.map((cls) => ({
+    cls,
+    students: data.students.filter((s) => s.class_id === cls.id),
+  }));
+  const unclassedStudents = data.students.filter((s) => !s.class_id);
+
   if (includes.grades) {
-    for (const cls of data.classes) {
-      const students = data.students.filter((s) => s.class_id === cls.id);
+    for (const { cls, students } of classStudentGroups) {
       if (students.length === 0) continue;
       const blob = await buildClassGradesPdf(cls, students, data, label);
       zip.file(`grades/${sanitizeFileName(cls.name)}.pdf`, blob);
@@ -370,7 +444,25 @@ export async function exportAcademyArchive(
   }
 
   if (includes.roster) {
-    zip.file('students-roster.pdf', await buildStudentsRosterPdf(data, label));
+    for (const { cls, students } of classStudentGroups) {
+      if (students.length === 0) continue;
+      const blob = await buildClassRosterPdf(cls.name, students, data, label);
+      zip.file(`rosters/${sanitizeFileName(cls.name)}.pdf`, blob);
+    }
+    if (unclassedStudents.length > 0) {
+      zip.file(
+        'rosters/بدون فصل.pdf',
+        await buildClassRosterPdf('بدون فصل', unclassedStudents, data, label),
+      );
+    }
+  }
+
+  if (includes.attendance) {
+    for (const { cls, students } of classStudentGroups) {
+      if (students.length === 0) continue;
+      const blob = await buildClassAttendancePdf(cls, students, data, { months, year, periodLabel: label });
+      zip.file(`attendance/${sanitizeFileName(cls.name)}.pdf`, blob);
+    }
   }
 
   const blob = await zip.generateAsync({ type: 'blob' });

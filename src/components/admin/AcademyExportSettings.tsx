@@ -29,7 +29,7 @@ export default function AcademyExportSettings() {
   const [period, setPeriod] = useState<ExportPeriod>('monthly');
   const [month, setMonth] = useState('');
   const [year, setYear] = useState('');
-  const [includes, setIncludes] = useState<ExportIncludes>({ grades: true, statistics: true, roster: true });
+  const [includes, setIncludes] = useState<ExportIncludes>({ grades: true, statistics: true, roster: true, attendance: true });
   const [isExporting, setIsExporting] = useState(false);
 
   const isAdmin = user?.role === 'admin' || user?.isSuperAdmin;
@@ -40,7 +40,7 @@ export default function AcademyExportSettings() {
     [classesList, user?.schoolId],
   );
 
-  const anyInclude = includes.grades || includes.statistics || includes.roster;
+  const anyInclude = includes.grades || includes.statistics || includes.roster || includes.attendance;
   const periodSelected = period === 'monthly' ? Boolean(month && year) : Boolean(year);
   const canExport = Boolean(isAdmin && hasSchool && periodSelected && anyInclude && !isExporting);
 
@@ -119,7 +119,7 @@ export default function AcademyExportSettings() {
           <div>
             <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white">تصدير بيانات الأكاديمية</h2>
             <p className="text-xs font-medium text-slate-400 mt-0.5">
-              تنزيل أرشيف ZIP يضم كشوف درجات كل فصل، إحصائيات الأكاديمية، وكشفاً شاملاً للطلاب وأولياء أمورهم
+              تنزيل أرشيف ZIP يضم كشوف درجات كل فصل، كشوف أسماء الطلاب لكل فصل مع أرقام أولياء الأمور، كشوف الحضور والغياب، وإحصائيات الأكاديمية
             </p>
           </div>
         </div>
@@ -211,7 +211,8 @@ export default function AcademyExportSettings() {
             {([
               ['grades', 'كشوف درجات الفصول'],
               ['statistics', 'إحصائيات الأكاديمية'],
-              ['roster', 'كشف شامل للطلاب وأولياء الأمور'],
+              ['roster', 'كشوف الطلاب (ملف لكل فصل مع أرقام أولياء الأمور)'],
+              ['attendance', 'كشوف الحضور والغياب (لكل فصل)'],
             ] as const).map(([key, label]) => (
               <label
                 key={key}
@@ -235,9 +236,10 @@ export default function AcademyExportSettings() {
           <label className="block text-xs font-black text-slate-700 dark:text-slate-200">هيكل الأرشيف</label>
           <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-100 dark:border-slate-700 text-[11px] font-bold text-slate-500 dark:text-slate-400 leading-relaxed" dir="ltr">
             <div>📁 academy-export.zip</div>
-            <div className="ps-3">📁 grades/ <span className="text-slate-400">(كشف لكل فصل)</span></div>
+            <div className="ps-3">📁 grades/ <span className="text-slate-400">(كشف درجات لكل فصل)</span></div>
+            <div className="ps-3">📁 rosters/ <span className="text-slate-400">(أسماء طلاب وأرقام أولياء أمور لكل فصل)</span></div>
+            <div className="ps-3">📁 attendance/ <span className="text-slate-400">(حضور وغياب لكل فصل)</span></div>
             <div className="ps-3">📄 statistics.pdf</div>
-            <div className="ps-3">📄 students-roster.pdf</div>
           </div>
           {classNamesPreview && (
             <p className="text-[11px] font-medium text-slate-400 leading-relaxed" title={classNamesPreview}>

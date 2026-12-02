@@ -84,8 +84,11 @@ const mockGrades = [
 ];
 const mockAttendance = [
   { student_id: 'st-1', status: 'present', date: '2026-05-15' },
+  { student_id: 'st-1', status: 'present', date: '2026-05-16' },
   { student_id: 'st-2', status: 'absent', date: '2026-05-15' },
+  { student_id: 'st-2', status: 'present', date: '2026-05-16' },
   { student_id: 'st-3', status: 'present', date: '2026-05-16' },
+  { student_id: 'st-3', status: 'late', date: '2026-05-17' },
 ];
 const mockParentLinks = [
   { student_id: 'st-1', parent_id: 'p-1' },
@@ -246,8 +249,12 @@ describe('AcademyExportSettings (تصدير بيانات الأكاديمية)',
     expect(zipFileSpy).toHaveBeenCalledWith('grades/الأول أ.pdf', expect.any(Blob));
     expect(zipFileSpy).toHaveBeenCalledWith('grades/الثاني ب.pdf', expect.any(Blob));
     expect(zipFileSpy).toHaveBeenCalledWith('statistics.pdf', expect.any(Blob));
-    expect(zipFileSpy).toHaveBeenCalledWith('students-roster.pdf', expect.any(Blob));
-    expect(mockToCanvas.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(zipFileSpy).toHaveBeenCalledWith('rosters/الأول أ.pdf', expect.any(Blob));
+    expect(zipFileSpy).toHaveBeenCalledWith('rosters/الثاني ب.pdf', expect.any(Blob));
+    expect(zipFileSpy).toHaveBeenCalledWith('attendance/الأول أ.pdf', expect.any(Blob));
+    expect(zipFileSpy).toHaveBeenCalledWith('attendance/الثاني ب.pdf', expect.any(Blob));
+    expect(zipFileSpy).not.toHaveBeenCalledWith('students-roster.pdf', expect.any(Blob));
+    expect(mockToCanvas.mock.calls.length).toBeGreaterThanOrEqual(7);
     expect(toastSuccessSpy).toHaveBeenCalledTimes(1);
     expect(createObjectURLSpy).toHaveBeenCalledTimes(1);
 
@@ -257,9 +264,28 @@ describe('AcademyExportSettings (تصدير بيانات الأكاديمية)',
 
     await waitFor(() => {
       expect(capturedDownload).toBe('academy-export-2026.zip');
-    }, { timeout: 5000 });
+    }, { timeout: 8000 });
     expect(zipGenerateAsyncSpy).toHaveBeenCalledTimes(2);
-  });
+  }, 30000);
+
+  it('خيار «كشوف الحضور والغياب» يضم/يستبعد ملفات attendance/ في الأرشيف', async () => {
+    renderCard();
+
+    // إيقاف كشف الغياب قبل التصدير
+    fireEvent.click(screen.getByLabelText(/كشوف الحضور والغياب/));
+
+    selectPeriod('monthly', '5', '2026');
+    fireEvent.click(screen.getByRole('button', { name: /تصدير/ }));
+
+    await waitFor(() => {
+      expect(capturedDownload).toBe('academy-export-2026-05.zip');
+    }, { timeout: 8000 });
+
+    const files = zipFileSpy.mock.calls.map((c) => c[0] as string);
+    expect(files.some((f) => f.startsWith('attendance/'))).toBe(false);
+    expect(files).toContain('rosters/الأول أ.pdf');
+    expect(files).toContain('rosters/الثاني ب.pdf');
+  }, 15000);
 
   it('يعرض toast خطأ عند فشل الاستعلام من Supabase', async () => {
     supabaseFail = true;
