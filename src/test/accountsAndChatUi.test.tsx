@@ -48,6 +48,7 @@ vi.mock('@/hooks/queries', () => ({
     data: {
       approvalStatus: 'approved',
       lastSignInAt: null,
+      effectiveActivityAt: null,
       totalNotifications: 10,
       readNotifications: 8,
       lastNotificationAt: '2026-12-01T10:00:00Z',
@@ -56,6 +57,7 @@ vi.mock('@/hooks/queries', () => ({
     isLoading: false,
     refetch: vi.fn(),
   }),
+  useAuthLastSignIn: () => ({ data: null }),
   useParentFinancialSummary: () => ({
     data: { totalDue: 2000, totalPaid: 1500, remaining: 500, feesCount: 1, status: 'partial' },
   }),
@@ -192,8 +194,8 @@ describe('Account Activity, Governance, & Chat Organization', () => {
     expect(isRecentlyActive(new Date().toISOString(), 24)).toBe(true);
   });
 
-  it('renders clean ParentDetailPage with live activity, real governance, and without clutter cards', () => {
-    renderWithRouter(<ParentDetailPage />, '/parents/p1', '/parents/:id');
+  it('renders clean ParentDetailPage with live activity, real governance, header spacing, and without clutter cards', () => {
+    const { container } = renderWithRouter(<ParentDetailPage />, '/parents/p1', '/parents/:id');
 
     expect(screen.getByText('أحمد ولي أمر')).toBeInTheDocument();
     expect(screen.getByText('نشط الآن')).toBeInTheDocument();
@@ -201,6 +203,8 @@ describe('Account Activity, Governance, & Chat Organization', () => {
     expect(screen.getByText('80%')).toBeInTheDocument();
     expect(screen.getByText('حوكمة الحساب')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /حذف الحساب نهائياً/i })).toBeInTheDocument();
+    // Header and content grid must live inside a spaced stack so they never touch
+    expect(container.querySelector('.space-y-6 > header')).toBeTruthy();
 
     // Removed unnecessary filler items
     expect(screen.queryByText('الربط العائلي')).not.toBeInTheDocument();

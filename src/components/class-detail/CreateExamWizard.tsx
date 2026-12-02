@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { ArrowRight } from 'lucide-react';
@@ -18,6 +18,7 @@ import {
   emptyQuestion,
   makeKey,
   getCleanMcqOptions,
+  getOptionLetters,
   MIN_MCQ_OPTIONS,
   OPTION_LETTERS_AR,
   OPTION_LETTERS_EN,
@@ -26,7 +27,7 @@ import {
   type WizardStep,
 } from './exam-wizard/types';
 import ExamSettingsStep from './exam-wizard/ExamSettingsStep';
-import QuestionBuilderStep from './exam-wizard/QuestionBuilderStep';
+import QuestionBuilderStep, { isOptionSelectedAsCorrect } from './exam-wizard/QuestionBuilderStep';
 import ExamReviewStep from './exam-wizard/ExamReviewStep';
 
 interface CreateExamWizardProps {
@@ -49,11 +50,14 @@ export default function CreateExamWizard({ classId, className, onBack, editExam 
   const updateExam    = useUpdateElectronicExam();
   const saveQuestions = useSaveExamQuestions();
 
-  // Load existing questions when editing
+  // Load existing questions once per editExam.id
+  const hydratedExamIdRef = useRef<string | null>(null);
   const { data: existingQuestions = [] } = useExamQuestions(editExam?.id || null);
 
   useEffect(() => {
-    if (existingQuestions.length > 0) {
+    const targetId = editExam?.id || null;
+    if (targetId && existingQuestions.length > 0 && hydratedExamIdRef.current !== targetId) {
+      hydratedExamIdRef.current = targetId;
       setQuestions(existingQuestions.map(q => {
         const parsedOpts = Array.isArray(q.options)
           ? q.options.map(o => typeof o === 'string' ? o.trim() : String(o || '')).filter(Boolean)
@@ -94,7 +98,7 @@ export default function CreateExamWizard({ classId, className, onBack, editExam 
         };
       }));
     }
-  }, [existingQuestions]);
+  }, [existingQuestions, editExam?.id]);
 
   const form = useForm<ExamFormData>({
     resolver: zodResolver(examSchema),
@@ -142,11 +146,16 @@ export default function CreateExamWizard({ classId, className, onBack, editExam 
 
   // ── Step 2: Save questions ─────────────────────────────────────────────────
   const handleSaveQuestions = async (andPublish = false) => {
-    if (!examId) return;
+    if (!examId) {
+      toast.error('تعذر العثور على معرف الاختبار. يرجى حفظ بيانات الاختبار أولاً.');
+      return;
+    }
+
+    const normalizedQuestions = questions.map(q => ({ ...q }));
 
     // Validate questions
-    for (let i = 0; i < questions.length; i++) {
-      const q = questions[i];
+    for (let i = 0; i < normalizedQuestions.length; i++) {
+      const q = normalizedQuestions[i];
       if (!q.question_text.trim()) {
         toast.error(`السؤال ${i + 1}: نص السؤال مطلوب`);
         return;
@@ -157,11 +166,15 @@ export default function CreateExamWizard({ classId, className, onBack, editExam 
           toast.error(`السؤال ${i + 1}: يجب كتابة خيارين على الأقل`);
           return;
         }
-        const trimmedCorrect = q.correct_answer.trim();
-        if (!trimmedCorrect || !filledOptions.some(o => o.toLowerCase() === trimmedCorrect.toLowerCase())) {
+        const letters = getOptionLetters(currentLanguage === 'en');
+        const matchedOption = filledOptions.find((opt, oi) =>
+          isOptionSelectedAsCorrect(q.correct_answer, opt, oi, letters)
+        );
+        if (!matchedOption) {
           toast.error(`السؤال ${i + 1}: يجب تحديد الإجابة الصحيحة من الخيارات المكتوبة`);
           return;
         }
+        q.correct_answer = matchedOption;
       }
       if (q.question_type === 'fill_blank' && !q.correct_answer.trim()) {
         toast.error(`السؤال ${i + 1}: الإجابة الصحيحة مطلوبة`);
@@ -170,9 +183,9 @@ export default function CreateExamWizard({ classId, className, onBack, editExam 
     }
 
     try {
-      await saveQuestions.mutateAsync({
+      const savedRows = await saveQuestions.mutateAsync({
         examId,
-        questions: questions.map((q, i) => ({
+        questions: normalizedQuestions.map((q, i) => ({
           id:             q.id,
           question_type:  q.question_type,
           question_text:  q.question_text,
@@ -186,9 +199,24 @@ export default function CreateExamWizard({ classId, className, onBack, editExam 
         })),
       });
 
+      if (Array.isArray(savedRows) && savedRows.length > 0) {
+        const byOrder = new Map<number, any>();
+        savedRows.forEach((row: any) => {
+          if (typeof row?.order_index === 'number') {
+            byOrder.set(row.order_index, row);
+          }
+        });
+        setQuestions(normalizedQuestions.map((q, i) => ({
+          ...q,
+          id: byOrder.get(i)?.id || savedRows[i]?.id || q.id,
+        })));
+      } else {
+        setQuestions(normalizedQuestions);
+      }
+
       const qLimit = form.getValues('question_time_limit_seconds') ?? null;
-      const computedDuration = qLimit && qLimit > 0 && questions.length > 0
-        ? Math.max(1, Math.ceil((questions.length * qLimit) / 60))
+      const computedDuration = qLimit && qLimit > 0 && normalizedQuestions.length > 0
+        ? Math.max(1, Math.ceil((normalizedQuestions.length * qLimit) / 60))
         : undefined;
 
       if (andPublish) {
@@ -200,7 +228,7 @@ export default function CreateExamWizard({ classId, className, onBack, editExam 
           ...(computedDuration !== undefined ? { duration_minutes: computedDuration } : {}),
         });
         setIsPublishing(false);
-        toast.success('تم حفظ التعديلات وإعادة تصحيح درجات الطلاب تلقائياً 🎉');
+        toast.success('تم حفظ التعديلات ونشر الاختبار بنجاح 🎉');
         onBack();
       } else {
         if (computedDuration !== undefined) {
@@ -210,7 +238,7 @@ export default function CreateExamWizard({ classId, className, onBack, editExam 
             duration_minutes: computedDuration,
           });
         }
-        toast.success('تم حفظ الأسئلة وإعادة تصحيح نتائج الاختبار 🎯');
+        toast.success('تم حفظ الأسئلة وجاهزة للمعاينة 🎯');
         setStep('preview');
       }
     } catch (_) {

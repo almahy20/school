@@ -12,10 +12,12 @@ import {
   useUpdateParent,
   useDeleteParent,
   useAccountActivityStats,
+  useAuthLastSignIn,
   useParentFinancialSummary,
   useSendMessage,
 } from '@/hooks/queries';
 import { getAuthToken } from '@/utils/getAuthToken';
+import { pickLatestTimestamp } from '@/utils/accountActivity';
 import { QueryStateHandler } from '@/components/QueryStateHandler';
 import { Badge } from '@/components/ui/badge';
 import { cn } from '@/lib/utils';
@@ -53,6 +55,7 @@ export default function ParentDetailPage() {
 
   const childIds = useMemo(() => (children as any[]).map((c) => c.id).filter(Boolean), [children]);
   const { data: activityStats, isLoading: activityLoading, refetch: refetchActivity } = useAccountActivityStats(id);
+  const { data: authLastSignIn } = useAuthLastSignIn(id);
   const { data: financialSummary } = useParentFinancialSummary(childIds);
 
   const actionMutation = useParentAction();
@@ -160,19 +163,20 @@ export default function ParentDetailPage() {
           onRetry={refetchParent}
           loadingMessage="جاري تحميل ملف ولي الأمر..."
         >
-          <AccountDetailHeader
-            name={parent?.full_name || 'ولي أمر'}
-            roleLabel="حساب ولي أمر"
-            approvalStatus={approvalStatus}
-            accentClass="from-slate-900 via-indigo-950 to-slate-900"
-            onBack={() => navigate('/parents')}
-            backTitle="العودة لقائمة أولياء الأمور"
-            onEdit={openEditDialog}
-            onSendMessage={() => setShowMessageModal(true)}
-            messageButtonLabel="إرسال رسالة تنبيه"
-          />
+          <div className="space-y-6">
+            <AccountDetailHeader
+              name={parent?.full_name || 'ولي أمر'}
+              roleLabel="حساب ولي أمر"
+              approvalStatus={approvalStatus}
+              accentClass="from-slate-900 via-indigo-950 to-slate-900"
+              onBack={() => navigate('/parents')}
+              backTitle="العودة لقائمة أولياء الأمور"
+              onEdit={openEditDialog}
+              onSendMessage={() => setShowMessageModal(true)}
+              messageButtonLabel="إرسال رسالة تنبيه"
+            />
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Main Column */}
             <div className="lg:col-span-7 space-y-6">
               <AccountBasicInfoCard
@@ -310,7 +314,7 @@ export default function ParentDetailPage() {
             {/* Sidebar: Live Activity + Clean Governance */}
             <div className="lg:col-span-5 space-y-6">
               <AccountActivityCard
-                lastSeen={parent?.last_seen}
+                lastSeen={pickLatestTimestamp(parent?.last_seen, authLastSignIn)}
                 stats={activityStats}
                 isLoading={activityLoading}
               />
@@ -326,6 +330,7 @@ export default function ParentDetailPage() {
                 onDeleteAccount={handleDeleteAccount}
                 deletePending={deleteParentMutation.isPending}
               />
+            </div>
             </div>
           </div>
         </QueryStateHandler>

@@ -550,7 +550,12 @@ export function useUpdateElectronicExam() {
         .eq('id', id)
         .select()
         .single();
-      if (error && (error.code === 'PGRST204' || error.code === '42703')) {
+      if (
+        error &&
+        (error.code === 'PGRST204' ||
+          error.code === '42703' ||
+          /column|schema cache/i.test(error.message || ''))
+      ) {
         const { question_time_limit_seconds: _qtl, prevent_backtracking: _pb, ...fallbackUpdates } = updates;
         void _qtl;
         void _pb;
@@ -631,30 +636,40 @@ export function useSaveExamQuestions() {
       if (!user?.schoolId) throw new Error('school_id مفقود');
 
       const keptIds = questions.filter(q => !!q.id).map(q => q.id as string);
+      const keptIdSet = new Set(keptIds);
 
-      // 1. حذف فقط الأسئلة التي قام المعلم بإزالتها
-      if (keptIds.length > 0) {
-        await db
+      // 1. جلب المعرفات الحالية ثم حذف الأسئلة المُزالة فقط بدون تعقيد فلاتر NOT IN
+      const { data: currentQuestionRows, error: currentFetchError } = await db
+        .from('exam_questions')
+        .select('id')
+        .eq('exam_id', examId);
+      if (currentFetchError) throw currentFetchError;
+
+      const toDeleteIds = (currentQuestionRows || [])
+        .map((r: any) => r.id as string)
+        .filter((qid: string) => !keptIdSet.has(qid));
+
+      if (toDeleteIds.length > 0) {
+        const { error: deleteError } = await db
           .from('exam_questions')
           .delete()
-          .eq('exam_id', examId)
-          .not('id', 'in', `(${keptIds.join(',')})`);
-      } else {
-        await db
-          .from('exam_questions')
-          .delete()
-          .eq('exam_id', examId);
+          .in('id', toDeleteIds);
+        if (deleteError) throw deleteError;
       }
 
       if (questions.length === 0) return [];
 
-      // 2. حفظ الأسئلة (تحديث الموجودة بالـ ID نفسه وإضافة الجديدة)
-      const rows = questions.map((q, i) => {
+      // 2. فصل الأسئلة الموجودة (تملك id) عن الأسئلة الجديدة (بدون id)
+      // حتى لا يُرسل PostgREST قيماً فارغة id: null عند خلط المفاتيح في نفس المصفوفة
+      const existingRows: any[] = [];
+      const newRows: any[] = [];
+
+      questions.forEach((q, i) => {
         const cleanOptions = Array.isArray(q.options)
-          ? q.options.map((o: any) => typeof o === 'string' ? o.trim() : o)
+          ? q.options.map((o: any) => (typeof o === 'string' ? o.trim() : o))
           : q.options;
 
-        const row: any = {
+        const baseRow: any = {
           exam_id:        examId,
           school_id:      user.schoolId,
           question_type:  q.question_type,
@@ -663,17 +678,35 @@ export function useSaveExamQuestions() {
           correct_answer: q.correct_answer.trim(),
           order_index:    i,
         };
+
         if (q.id) {
-          row.id = q.id;
+          existingRows.push({ id: q.id, ...baseRow });
+        } else {
+          newRows.push(baseRow);
         }
-        return row;
       });
 
-      const { data, error } = await db
-        .from('exam_questions')
-        .upsert(rows)
-        .select();
-      if (error) throw error;
+      const savedRows: any[] = [];
+
+      if (existingRows.length > 0) {
+        const { data: updatedData, error: updateError } = await db
+          .from('exam_questions')
+          .upsert(existingRows, { onConflict: 'id' })
+          .select();
+        if (updateError) throw updateError;
+        if (Array.isArray(updatedData)) savedRows.push(...updatedData);
+      }
+
+      if (newRows.length > 0) {
+        const { data: insertedData, error: insertError } = await db
+          .from('exam_questions')
+          .insert(newRows)
+          .select();
+        if (insertError) throw insertError;
+        if (Array.isArray(insertedData)) savedRows.push(...insertedData);
+      }
+
+      savedRows.sort((a, b) => (a.order_index ?? 0) - (b.order_index ?? 0));
 
       // 3. 🎯 إعادة تصحيح وحساب درجات الطلاب تلقائياً عند تغيير الإجابة
       try {
@@ -687,11 +720,10 @@ export function useSaveExamQuestions() {
         logger.warn('[Exam] Server rescore skipped:', rErr);
       }
 
-      return data;
+      return savedRows;
     },
     onSuccess: (_, vars) => {
-      queryClient.invalidateQueries({ queryKey: ['exam-questions'] });
-      queryClient.removeQueries({ queryKey: ['exam-questions', vars.examId] });
+      queryClient.invalidateQueries({ queryKey: ['exam-questions', vars.examId] });
       queryClient.invalidateQueries({ queryKey: ['exam-attempts'] });
       queryClient.invalidateQueries({ queryKey: ['electronic-exams'] });
     },

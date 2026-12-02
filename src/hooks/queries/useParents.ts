@@ -334,30 +334,54 @@ export function useParentChildrenBasic(
   parentPhone?: string | null,
 ) {
   const { user, session } = useAuth();
+  const queryClient = useQueryClient();
+
   return useQuery({
     queryKey: ['parent-children-basic', parentId, user?.schoolId],
     queryFn: async () => {
       if (!parentId || !user?.schoolId) return [];
 
-      // 1. هاتف ولي الأمر يأتي جاهزاً من useParent — لا استعلام منفصل على profiles
-      const parentProfile = { phone: parentPhone ?? null };
+      // بناء صيغ الهاتف للبحث بالتوازي مع روابط student_parents
+      const variants = new Set<string>();
+      if (parentPhone) {
+        const rawPhone = parentPhone.trim();
+        const digits = rawPhone.replace(/\D/g, '');
+        if (rawPhone) variants.add(rawPhone);
+        if (digits) variants.add(digits);
+        if (digits.length >= 9) {
+          const last10 = digits.slice(-10);
+          variants.add(last10);
+          variants.add(`0${last10}`);
+          variants.add(`20${last10}`);
+          variants.add(`+20${last10}`);
+        }
+      }
 
-      // 2. Fetch direct links from student_parents
-      const { data: links } = await supabase
-        .from('student_parents')
-        .select('student_id, students(id, name, class_id)')
-        .eq('parent_id', parentId);
+      // 1 & 2. جلب روابط student_parents والبحث بالهاتف بالتوازي في جولة واحدة
+      const [linksRes, phoneStudentsRes] = await Promise.all([
+        supabase
+          .from('student_parents')
+          .select('student_id, students(id, name, class_id)')
+          .eq('parent_id', parentId),
+        variants.size > 0
+          ? supabase
+              .from('students')
+              .select('id, name, class_id, parent_phone')
+              .eq('school_id', user.schoolId)
+              .in('parent_phone', Array.from(variants))
+          : Promise.resolve({ data: [] as any[] }),
+      ]);
 
-      const linkedIds = (links || []).map((l: any) => l.student_id).filter(Boolean);
+      const links = linksRes.data || [];
+      const linkedIds = links.map((l: any) => l.student_id).filter(Boolean);
       const studentMap = new Map<string, any>();
 
-      (links || []).forEach((l: any) => {
+      links.forEach((l: any) => {
         if (l.students) {
           studentMap.set(l.students.id, l.students);
         }
       });
 
-      // 3. If there are linked IDs where embedded join was null, fetch them directly
       const missingIds = linkedIds.filter(id => !studentMap.has(id));
       if (missingIds.length > 0) {
         const { data: missingStudents } = await supabase
@@ -367,48 +391,35 @@ export function useParentChildrenBasic(
         (missingStudents || []).forEach(s => studentMap.set(s.id, s));
       }
 
-      // 4. Also fetch by parent phone (using all format variants)
-      if (parentProfile?.phone) {
-        const rawPhone = parentProfile.phone.trim();
-        const digits = rawPhone.replace(/\D/g, '');
-        const variants = new Set<string>([rawPhone, digits]);
-        if (digits.length >= 9) {
-          const last10 = digits.slice(-10);
-          variants.add(last10);
-          variants.add(`0${last10}`);
-          variants.add(`20${last10}`);
-          variants.add(`+20${last10}`);
+      (phoneStudentsRes.data || []).forEach((s: any) => {
+        if (!studentMap.has(s.id)) {
+          studentMap.set(s.id, s);
         }
-
-        const { data: phoneStudents } = await supabase
-          .from('students')
-          .select('id, name, class_id, parent_phone')
-          .eq('school_id', user.schoolId)
-          .in('parent_phone', Array.from(variants));
-        
-        (phoneStudents || []).forEach(s => {
-          if (!studentMap.has(s.id)) {
-            studentMap.set(s.id, s);
-          }
-        });
-      }
+      });
 
       const allStudents = Array.from(studentMap.values());
       if (allStudents.length === 0) return [];
 
-      // 5. Fetch classes and curriculums for rich display in ParentDetailPage
-      const classIds = allStudents.map(s => s.class_id).filter(Boolean);
-      const [classesRes, curriculumsRes, subjectsRes] = await Promise.all([
-        classIds.length > 0
-          ? supabase.from('classes').select('id, name, curriculum_id').in('id', classIds)
-          : Promise.resolve({ data: [] }),
-        supabase.from('curriculums').select('id, name, status, school_id').eq('school_id', user.schoolId),
-        supabase.from('curriculum_subjects').select('id, curriculum_id, subject_name, content, curriculums!inner(school_id)').eq('curriculums.school_id', user.schoolId),
-      ]);
+      // 3. جلب فصول الأبناء فقط أولاً لتحديد المناهج المطلوبة بدلاً من تحميل مناهج المدرسة بالكامل
+      const classIds = Array.from(new Set(allStudents.map(s => s.class_id).filter(Boolean)));
+      const classes = classIds.length > 0
+        ? (await supabase.from('classes').select('id, name, curriculum_id').in('id', classIds)).data || []
+        : [];
 
-      const classes = classesRes.data || [];
-      const curriculums = curriculumsRes.data || [];
-      const subjects = subjectsRes.data || [];
+      const curriculumIds = Array.from(
+        new Set(classes.map((c: any) => c.curriculum_id).filter(Boolean)),
+      );
+
+      let curriculums: any[] = [];
+      let subjects: any[] = [];
+      if (curriculumIds.length > 0) {
+        const [currRes, subjRes] = await Promise.all([
+          supabase.from('curriculums').select('id, name').in('id', curriculumIds),
+          supabase.from('curriculum_subjects').select('id, curriculum_id, subject_name').in('curriculum_id', curriculumIds),
+        ]);
+        curriculums = currRes.data || [];
+        subjects = subjRes.data || [];
+      }
 
       return allStudents.map((s: any) => {
         const studentClass = classes.find((c: any) => c.id === s.class_id);
@@ -424,15 +435,34 @@ export function useParentChildrenBasic(
                 name: studentCurriculum.name,
                 subjects: studentCurriculumSubjects.map((sub: any) => ({
                   subject_name: sub.subject_name,
-                  content: sub.content,
                 })),
               }
             : null,
         };
       });
     },
+    initialData: () => {
+      if (!parentId) return undefined;
+      const allQueries = queryClient.getQueriesData<Parent[]>({ queryKey: ['parents', 'all'] });
+      for (const [, list] of allQueries) {
+        if (Array.isArray(list)) {
+          const match = list.find((p) => p.id === parentId);
+          if (match?.children) {
+            return match.children.map((c) => ({
+              id: c.id,
+              name: c.name,
+              class_name: c.class_name,
+              curriculum: null,
+            }));
+          }
+        }
+      }
+      return undefined;
+    },
+    initialDataUpdatedAt: 0,
     enabled: !!session && !!(parentId && user?.schoolId) && parentPhone !== undefined,
     staleTime: 60 * 1000,
+    refetchOnWindowFocus: false,
   });
 }
 

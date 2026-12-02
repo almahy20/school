@@ -40,20 +40,6 @@ export function useAccountActivityStats(userId: string | undefined | null) {
         };
       }
 
-      const fetchAuthActivity = async (): Promise<string | null> => {
-        try {
-          const token = await getAuthToken();
-          if (!token) return null;
-          const { data } = await supabase.functions.invoke('admin-users', {
-            body: { action: 'get_user_activity', userId },
-            headers: { Authorization: `Bearer ${token}` },
-          });
-          return data?.last_sign_in_at ?? null;
-        } catch {
-          return null;
-        }
-      };
-
       const [
         roleRes,
         totalNotifRes,
@@ -63,7 +49,6 @@ export function useAccountActivityStats(userId: string | undefined | null) {
         lastConvMsgRes,
         lastClassMsgRes,
         lastExamAttemptRes,
-        lastSignInAt,
       ] = await Promise.all([
         supabase
           .from('user_roles')
@@ -113,7 +98,6 @@ export function useAccountActivityStats(userId: string | undefined | null) {
           .order('started_at', { ascending: false })
           .limit(1)
           .maybeSingle(),
-        fetchAuthActivity(),
       ]);
 
       const rawStatus = roleRes.data?.approval_status;
@@ -122,7 +106,6 @@ export function useAccountActivityStats(userId: string | undefined | null) {
 
       const latestPushRow = pushRes.data?.[0];
       const effectiveActivityAt = pickLatestTimestamp(
-        lastSignInAt,
         latestPushRow?.updated_at,
         latestPushRow?.created_at,
         lastConvMsgRes.data?.created_at,
@@ -133,7 +116,7 @@ export function useAccountActivityStats(userId: string | undefined | null) {
 
       return {
         approvalStatus,
-        lastSignInAt,
+        lastSignInAt: null,
         effectiveActivityAt,
         totalNotifications: totalNotifRes.count || 0,
         readNotifications: readNotifRes.count || 0,
@@ -143,6 +126,37 @@ export function useAccountActivityStats(userId: string | undefined | null) {
     },
     enabled: !!session && !!userId,
     staleTime: 30 * 1000,
+    refetchOnWindowFocus: false,
+  });
+}
+
+/**
+ * Non-blocking background enrichment for auth.users.last_sign_in_at via admin-users Edge Function.
+ * Kept separate so Edge Function cold starts never block fast database activity metrics.
+ */
+export function useAuthLastSignIn(userId: string | undefined | null) {
+  const { session } = useAuth();
+
+  return useQuery<string | null>({
+    queryKey: ['account-auth-signin', userId],
+    queryFn: async () => {
+      if (!userId) return null;
+      try {
+        const token = await getAuthToken();
+        if (!token) return null;
+        const { data } = await supabase.functions.invoke('admin-users', {
+          body: { action: 'get_user_activity', userId },
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        return data?.last_sign_in_at ?? null;
+      } catch {
+        return null;
+      }
+    },
+    enabled: !!session && !!userId,
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+    refetchOnWindowFocus: false,
   });
 }
 

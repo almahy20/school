@@ -13,10 +13,12 @@ import {
   useTeacherAction,
   useDeleteTeacher,
   useAccountActivityStats,
+  useAuthLastSignIn,
   useSendMessage,
 } from '@/hooks/queries';
 import { QueryStateHandler } from '@/components/QueryStateHandler';
 import { getAuthToken } from '@/utils/getAuthToken';
+import { pickLatestTimestamp } from '@/utils/accountActivity';
 import { supabase } from '@/integrations/supabase/client';
 import {
   AccountDetailHeader,
@@ -48,6 +50,7 @@ export default function TeacherDetailPage() {
   const { data: classes = [] } = useTeacherClasses(id);
   const { data: stats = { studentCount: 0, curriculumProgress: 0 }, isLoading: statsLoading } = useTeacherDetailStats(id);
   const { data: activityStats, isLoading: activityLoading, refetch: refetchActivity } = useAccountActivityStats(id);
+  const { data: authLastSignIn } = useAuthLastSignIn(id);
 
   const actionMutation = useTeacherAction();
   const deleteTeacherMutation = useDeleteTeacher();
@@ -131,19 +134,20 @@ export default function TeacherDetailPage() {
           onRetry={refetchTeacher}
           loadingMessage="جاري تحميل ملف المعلم..."
         >
-          <AccountDetailHeader
-            name={teacher?.full_name || 'معلم'}
-            roleLabel="حساب معلم"
-            approvalStatus={approvalStatus}
-            accentClass="from-slate-900 via-emerald-950 to-slate-900"
-            onBack={() => navigate('/teachers')}
-            backTitle="العودة لقائمة المعلمين"
-            onEdit={authUser?.role === 'admin' ? () => setShowEdit(true) : undefined}
-            onSendMessage={authUser?.role === 'admin' ? () => setShowMessageModal(true) : undefined}
-            messageButtonLabel="إرسال رسالة تنبيه"
-          />
+          <div className="space-y-6">
+            <AccountDetailHeader
+              name={teacher?.full_name || 'معلم'}
+              roleLabel="حساب معلم"
+              approvalStatus={approvalStatus}
+              accentClass="from-slate-900 via-emerald-950 to-slate-900"
+              onBack={() => navigate('/teachers')}
+              backTitle="العودة لقائمة المعلمين"
+              onEdit={authUser?.role === 'admin' ? () => setShowEdit(true) : undefined}
+              onSendMessage={authUser?.role === 'admin' ? () => setShowMessageModal(true) : undefined}
+              messageButtonLabel="إرسال رسالة تنبيه"
+            />
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Main Column */}
             <div className="lg:col-span-7 space-y-6">
               <AccountBasicInfoCard
@@ -221,7 +225,7 @@ export default function TeacherDetailPage() {
             {/* Sidebar: Live Activity + Governance */}
             <div className="lg:col-span-5 space-y-6">
               <AccountActivityCard
-                lastSeen={teacher?.last_seen}
+                lastSeen={pickLatestTimestamp(teacher?.last_seen, authLastSignIn)}
                 stats={activityStats}
                 isLoading={activityLoading}
               />
@@ -239,6 +243,7 @@ export default function TeacherDetailPage() {
                   deletePending={deleteTeacherMutation.isPending}
                 />
               )}
+            </div>
             </div>
           </div>
         </QueryStateHandler>

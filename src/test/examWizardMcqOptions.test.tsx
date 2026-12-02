@@ -309,4 +309,65 @@ describe('Exam Wizard Multiple Choice Flexible Options', () => {
     fireEvent.click(screen.getByRole('button', { name: /مدة إجمالية للاختبار/i }));
     expect(screen.getByText(/المدة الزمنية لحل الاختبار/i)).toBeInTheDocument();
   });
+
+  it('previews exam cleanly, syncs saved question IDs, and publishes from preview', async () => {
+    const onBack = vi.fn();
+    mockSaveQuestions.mockResolvedValue([
+      {
+        id: 'db-q-1',
+        order_index: 0,
+      },
+    ]);
+
+    render(
+      <CreateExamWizard
+        classId="class-1"
+        className="الصف الأول"
+        onBack={onBack}
+        editExam={{
+          id: 'exam-1',
+          school_id: 'school-1',
+          class_id: 'class-1',
+          teacher_id: 'teacher-1',
+          title: 'اختبار معاينة',
+          subject: 'عربي',
+          duration_minutes: 20,
+          instructions: null,
+          status: 'draft',
+          language: 'ar',
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        }}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: /حفظ والمتابعة/i }));
+
+    await waitFor(() => {
+      expect(screen.getByPlaceholderText('اكتب نص السؤال هنا...')).toBeInTheDocument();
+    });
+
+    fireEvent.change(screen.getByPlaceholderText('اكتب نص السؤال هنا...'), {
+      target: { value: 'الأرض كوكب' },
+    });
+
+    // Click preview button
+    fireEvent.click(screen.getByRole('button', { name: /معاينة الاختبار/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/معاينة الاختبار \(كما سيراه الطالب\)/i)).toBeInTheDocument();
+    });
+
+    // Publish from preview step
+    fireEvent.click(screen.getByRole('button', { name: /نشر الاختبار/i }));
+
+    await waitFor(() => {
+      expect(mockUpdateExam).toHaveBeenCalledWith({
+        id: 'exam-1',
+        class_id: 'class-1',
+        status: 'published',
+      });
+      expect(onBack).toHaveBeenCalledTimes(1);
+    });
+  });
 });
