@@ -265,7 +265,7 @@ export default function ExamSettingsStep({ form, onSubmit, isSubmitting }: ExamS
           <Button
             type="submit"
             disabled={isSubmitting}
-            className="h-11 px-8 rounded-2xl bg-violet-600 hover:bg-violet-700 text-white font-black gap-2"
+            className="w-full sm:w-auto h-12 min-h-[48px] px-8 rounded-2xl bg-violet-600 hover:bg-violet-700 text-white font-black gap-2"
           >
             {isSubmitting
               ? <><Loader2 className="w-4 h-4 animate-spin" /> جاري الحفظ...</>

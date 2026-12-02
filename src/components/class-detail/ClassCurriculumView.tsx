@@ -223,7 +223,7 @@ export function ClassCurriculumView({ classItem, onAddCurriculum }: ClassCurricu
                   className="group text-right p-6 rounded-[28px] border border-slate-100 bg-white hover:border-purple-200 hover:shadow-xl hover:shadow-purple-50/60 transition-all duration-300 active:scale-[0.98]"
                 >
                   <div className="flex items-start justify-between gap-3 mb-4">
-                    <div className="w-13 h-13 w-12 h-12 rounded-2xl bg-purple-50 text-purple-700 flex items-center justify-center group-hover:bg-purple-100 transition-colors shrink-0">
+                    <div className="w-12 h-12 rounded-2xl bg-purple-50 text-purple-700 flex items-center justify-center group-hover:bg-purple-100 transition-colors shrink-0">
                       <FolderOpen className="w-6 h-6" />
                     </div>
                     <ChevronLeft className="w-5 h-5 text-slate-300 group-hover:text-purple-500 transition-colors mt-1 shrink-0" />

@@ -351,15 +351,29 @@ describe('Exam Wizard Multiple Choice Flexible Options', () => {
       target: { value: 'الأرض كوكب' },
     });
 
+    const previewBtn = screen.getByRole('button', { name: /معاينة الاختبار/i });
+    const step2PublishBtn = screen.getByRole('button', { name: /نشر الاختبار/i });
+    expect(previewBtn.className).toContain('w-full');
+    expect(previewBtn.className).toContain('sm:flex-1');
+    expect(previewBtn.className).toContain('min-h-[48px]');
+    expect(step2PublishBtn.className).toContain('w-full');
+    expect(step2PublishBtn.className).toContain('sm:flex-1');
+    expect(step2PublishBtn.className).toContain('min-h-[48px]');
+
     // Click preview button
-    fireEvent.click(screen.getByRole('button', { name: /معاينة الاختبار/i }));
+    fireEvent.click(previewBtn);
 
     await waitFor(() => {
       expect(screen.getByText(/معاينة الاختبار \(كما سيراه الطالب\)/i)).toBeInTheDocument();
     });
 
+    const previewCloseBtn = screen.getByRole('button', { name: /إغلاق المعاينة \/ تعديل/i });
+    const previewPublishBtn = screen.getByRole('button', { name: /نشر الاختبار/i });
+    expect(previewCloseBtn.className).toContain('min-h-[48px]');
+    expect(previewPublishBtn.className).toContain('min-h-[48px]');
+
     // Publish from preview step
-    fireEvent.click(screen.getByRole('button', { name: /نشر الاختبار/i }));
+    fireEvent.click(previewPublishBtn);
 
     await waitFor(() => {
       expect(mockUpdateExam).toHaveBeenCalledWith({

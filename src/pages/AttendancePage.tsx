@@ -153,7 +153,7 @@ export default function TeacherAttendancePage() {
                      <Button 
                       onClick={handleSave} 
                       disabled={upsertMutation.isPending} 
-                      className="h-13 rounded-2xl bg-indigo-600 text-white font-black hover:bg-indigo-700 transition-all text-xs shadow-xl shadow-indigo-900/40 gap-3"
+                      className="h-12 rounded-2xl bg-indigo-600 text-white font-black hover:bg-indigo-700 transition-all text-xs shadow-xl shadow-indigo-900/40 gap-3"
                      >
                         {upsertMutation.isPending ? <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" /> : <Check className="w-5 h-5" />}
                         {upsertMutation.isPending ? 'جاري الرصد...' : 'اعتماد السجل النهائي'}

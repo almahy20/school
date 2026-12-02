@@ -38,15 +38,16 @@ export function ExamFooterActions({
         {/* Previous Button (Right Side in RTL) — hidden/locked when backtracking is prevented */}
         {!preventBacktracking ? (
           <button
+            type="button"
             onClick={() => onNavigate(Math.max(0, currentQ - 1))}
             disabled={currentQ === 0}
-            className="flex-1 h-13 sm:h-14 rounded-2xl border-2 border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-black text-sm sm:text-base disabled:opacity-30 disabled:cursor-not-allowed transition-all flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+            className="flex-1 h-12 sm:h-14 min-h-[48px] rounded-2xl border-2 border-slate-200 bg-white hover:bg-slate-50 text-slate-700 font-black text-sm sm:text-base disabled:opacity-30 disabled:cursor-not-allowed transition-all flex items-center justify-center gap-2 shadow-sm cursor-pointer"
           >
             <ArrowRight className="w-5 h-5" />
             السابق
           </button>
         ) : (
-          <div className="hidden sm:flex items-center gap-1.5 px-4 h-13 sm:h-14 rounded-2xl border border-slate-200 bg-slate-100/80 text-slate-400 text-xs font-black">
+          <div className="hidden sm:flex items-center gap-1.5 px-4 h-12 sm:h-14 rounded-2xl border border-slate-200 bg-slate-100/80 text-slate-400 text-xs font-black">
             <Lock className="w-3.5 h-3.5" />
             الانتقال للأمام فقط
           </div>
@@ -55,16 +56,18 @@ export function ExamFooterActions({
         {/* Next / Finish Button (Left Side in RTL) */}
         {currentQ < totalQuestions - 1 ? (
           <button
+            type="button"
             onClick={() => onNavigate(Math.min(totalQuestions - 1, currentQ + 1))}
-            className="flex-[2] h-13 sm:h-14 rounded-2xl bg-violet-600 hover:bg-violet-700 active:scale-[0.99] text-white font-black text-sm sm:text-base transition-all flex items-center justify-center gap-2 shadow-lg shadow-violet-200 cursor-pointer"
+            className="flex-[2] h-12 sm:h-14 min-h-[48px] rounded-2xl bg-violet-600 hover:bg-violet-700 active:scale-[0.99] text-white font-black text-sm sm:text-base transition-all flex items-center justify-center gap-2 shadow-lg shadow-violet-200 cursor-pointer"
           >
             السؤال التالي
             <ArrowLeft className="w-5 h-5" />
           </button>
         ) : (
           <button
+            type="button"
             onClick={onSubmitClick}
-            className="flex-[2] h-13 sm:h-14 rounded-2xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-black text-sm sm:text-base transition-all flex items-center justify-center gap-2 shadow-lg shadow-emerald-200 cursor-pointer"
+            className="flex-[2] h-12 sm:h-14 min-h-[48px] rounded-2xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.99] text-white font-black text-sm sm:text-base transition-all flex items-center justify-center gap-2 shadow-lg shadow-emerald-200 cursor-pointer"
           >
             <Send className="w-5 h-5" />
             إنهاء وتسليم الاختبار

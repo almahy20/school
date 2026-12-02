@@ -94,15 +94,17 @@ export default function QuestionBuilderStep({
       {/* Actions */}
       <div className="flex flex-col sm:flex-row gap-3 pt-2">
         <button
+          type="button"
           onClick={onBackToInfo}
-          className="flex-1 h-11 rounded-2xl border border-slate-200 text-slate-600 font-black text-sm hover:bg-slate-50 transition-colors"
+          className="w-full sm:w-auto sm:flex-1 h-12 min-h-[48px] px-4 rounded-2xl border border-slate-200 text-slate-600 font-black text-sm hover:bg-slate-50 active:scale-[0.99] transition-all"
         >
           ← السابق
         </button>
         <button
+          type="button"
           onClick={() => onSaveQuestions(false)}
           disabled={isSaving || questions.length === 0}
-          className="flex-1 flex items-center justify-center gap-2 h-11 rounded-2xl bg-slate-100 text-slate-700 font-black text-sm hover:bg-slate-200 disabled:opacity-50 transition-colors"
+          className="w-full sm:w-auto sm:flex-1 flex items-center justify-center gap-2 h-12 min-h-[48px] px-4 rounded-2xl bg-slate-100 text-slate-800 font-black text-sm hover:bg-slate-200 active:scale-[0.99] disabled:opacity-50 transition-all"
         >
           {isSaving
             ? <><Loader2 className="w-4 h-4 animate-spin" /> جاري الحفظ...</>
@@ -110,9 +112,10 @@ export default function QuestionBuilderStep({
           }
         </button>
         <button
+          type="button"
           onClick={() => onSaveQuestions(true)}
           disabled={isSaving || isPublishing || questions.length === 0}
-          className="flex-1 flex items-center justify-center gap-2 h-11 rounded-2xl bg-violet-600 text-white font-black text-sm hover:bg-violet-700 disabled:opacity-50 transition-colors"
+          className="w-full sm:w-auto sm:flex-1 flex items-center justify-center gap-2 h-12 min-h-[48px] px-4 rounded-2xl bg-violet-600 text-white font-black text-sm hover:bg-violet-700 active:scale-[0.99] disabled:opacity-50 transition-all shadow-sm"
         >
           {isPublishing
             ? <><Loader2 className="w-4 h-4 animate-spin" /> جاري النشر...</>
@@ -240,26 +243,29 @@ export function QuestionEditor({
             </Badge>
           )}
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5">
           <button
+            type="button"
             onClick={onMoveUp}
             disabled={index === 0}
-            className="w-8 h-8 rounded-xl flex items-center justify-center text-slate-400 hover:bg-slate-50 disabled:opacity-30 transition-colors"
+            className="w-9 h-9 rounded-xl flex items-center justify-center text-slate-400 hover:bg-slate-50 disabled:opacity-30 transition-colors"
           >
-            <ArrowUp className="w-3.5 h-3.5" />
+            <ArrowUp className="w-4 h-4" />
           </button>
           <button
+            type="button"
             onClick={onMoveDown}
             disabled={index === total - 1}
-            className="w-8 h-8 rounded-xl flex items-center justify-center text-slate-400 hover:bg-slate-50 disabled:opacity-30 transition-colors"
+            className="w-9 h-9 rounded-xl flex items-center justify-center text-slate-400 hover:bg-slate-50 disabled:opacity-30 transition-colors"
           >
-            <ArrowDown className="w-3.5 h-3.5" />
+            <ArrowDown className="w-4 h-4" />
           </button>
           <button
+            type="button"
             onClick={onDelete}
-            className="w-8 h-8 rounded-xl flex items-center justify-center text-rose-400 hover:bg-rose-50 transition-colors"
+            className="w-9 h-9 rounded-xl flex items-center justify-center text-rose-400 hover:bg-rose-50 transition-colors"
           >
-            <Trash2 className="w-3.5 h-3.5" />
+            <Trash2 className="w-4 h-4" />
           </button>
         </div>
       </div>
@@ -268,10 +274,11 @@ export function QuestionEditor({
       <div className="flex gap-2">
         {TYPES.map(t => (
           <button
+            type="button"
             key={t.value}
             onClick={() => onChangeType(t.value)}
             className={cn(
-              'flex-1 h-9 rounded-2xl text-xs font-black transition-all border',
+              'flex-1 h-10 min-h-[40px] rounded-2xl text-xs font-black transition-all border',
               question.question_type === t.value
                 ? 'bg-violet-600 text-white border-violet-600'
                 : 'bg-slate-50 text-slate-500 border-slate-100 hover:border-violet-200'

@@ -43,15 +43,17 @@ export default function ExamReviewStep({
       </div>
       <div className="flex flex-col sm:flex-row gap-3">
         <button
+          type="button"
           onClick={onBackToQuestions}
-          className="flex-1 h-11 rounded-2xl border border-slate-200 text-slate-600 font-black text-sm hover:bg-slate-50 transition-colors"
+          className="w-full sm:w-auto sm:flex-1 h-12 min-h-[48px] px-4 rounded-2xl border border-slate-200 text-slate-600 font-black text-sm hover:bg-slate-50 active:scale-[0.99] transition-all"
         >
           إغلاق المعاينة / تعديل
         </button>
         <button
+          type="button"
           onClick={onPublish}
           disabled={isPublishing}
-          className="flex-1 flex items-center justify-center gap-2 h-11 rounded-2xl bg-violet-600 text-white font-black text-sm hover:bg-violet-700 disabled:opacity-50 transition-colors"
+          className="w-full sm:w-auto sm:flex-1 flex items-center justify-center gap-2 h-12 min-h-[48px] px-4 rounded-2xl bg-violet-600 text-white font-black text-sm hover:bg-violet-700 active:scale-[0.99] disabled:opacity-50 transition-all shadow-sm"
         >
           {isPublishing
             ? <><Loader2 className="w-4 h-4 animate-spin" /> جاري النشر...</>

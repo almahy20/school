@@ -123,7 +123,7 @@ export default function ParentsPage() {
         action={
           <Button
             onClick={copyLink}
-            className="h-11 px-5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-black text-xs sm:text-sm gap-2 shadow-md"
+            className="w-full md:w-auto h-11 px-5 rounded-2xl bg-slate-900 hover:bg-slate-800 text-white font-black text-xs sm:text-sm gap-2 shadow-md"
           >
             <Copy className="w-4 h-4" /> نسخ رابط التسجيل
           </Button>
@@ -169,14 +169,14 @@ export default function ParentsPage() {
                   <Button
                     onClick={() => handleAction(u.id, 'approved')}
                     disabled={actionMutation.isPending && actionMutation.variables?.userId === u.id}
-                    className="flex-1 h-9 rounded-xl bg-emerald-50 text-emerald-700 hover:bg-emerald-600 hover:text-white font-bold text-xs gap-1.5"
+                    className="flex-1 h-10 sm:h-9 rounded-xl bg-emerald-50 text-emerald-700 hover:bg-emerald-600 hover:text-white font-bold text-xs gap-1.5"
                   >
                     <ShieldCheck className="w-3.5 h-3.5" /> قبول
                   </Button>
                   <Button
                     onClick={() => handleAction(u.id, 'rejected')}
                     disabled={actionMutation.isPending && actionMutation.variables?.userId === u.id}
-                    className="flex-1 h-9 rounded-xl bg-rose-50 text-rose-700 hover:bg-rose-600 hover:text-white font-bold text-xs gap-1.5"
+                    className="flex-1 h-10 sm:h-9 rounded-xl bg-rose-50 text-rose-700 hover:bg-rose-600 hover:text-white font-bold text-xs gap-1.5"
                   >
                     <XCircle className="w-3.5 h-3.5" /> رفض
                   </Button>

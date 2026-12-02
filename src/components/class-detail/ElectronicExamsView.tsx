@@ -193,19 +193,21 @@ function ExamCard({
       <div className="flex items-center gap-2 pt-1">
         {exam.status === 'published' && (
           <button
+            type="button"
             onClick={onViewResults}
-            className="flex-1 flex items-center justify-center gap-1.5 h-9 rounded-2xl bg-violet-50 text-violet-700 text-xs font-black hover:bg-violet-100 transition-colors"
+            className="flex-1 flex items-center justify-center gap-1.5 h-11 sm:h-10 rounded-2xl bg-violet-50 text-violet-700 text-xs font-black hover:bg-violet-100 transition-colors"
           >
             <Eye className="w-3.5 h-3.5" />
             النتائج
           </button>
         )}
         <button
+          type="button"
           onClick={onEdit}
           className={cn(
-            "flex items-center justify-center gap-1.5 h-9 rounded-2xl text-xs font-black transition-colors",
+            "flex items-center justify-center gap-1.5 h-11 sm:h-10 rounded-2xl text-xs font-black transition-colors",
             exam.status === 'published'
-              ? "px-3.5 bg-slate-100 hover:bg-slate-200 text-slate-700"
+              ? "px-4 bg-slate-100 hover:bg-slate-200 text-slate-700"
               : "flex-1 bg-slate-50 text-slate-700 hover:bg-slate-100"
           )}
           title="تعديل الاختبار والأسئلة"
@@ -214,11 +216,12 @@ function ExamCard({
           تعديل
         </button>
         <button
+          type="button"
           onClick={onDelete}
-          className="w-9 h-9 rounded-2xl bg-rose-50 text-rose-500 hover:bg-rose-100 flex items-center justify-center transition-colors shrink-0"
+          className="w-11 h-11 sm:w-10 sm:h-10 rounded-2xl bg-rose-50 text-rose-500 hover:bg-rose-100 flex items-center justify-center transition-colors shrink-0"
           title="حذف الاختبار"
         >
-          <Trash2 className="w-3.5 h-3.5" />
+          <Trash2 className="w-4 h-4" />
         </button>
       </div>
     </div>

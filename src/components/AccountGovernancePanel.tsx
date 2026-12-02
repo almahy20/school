@@ -89,13 +89,13 @@ export function AccountDetailHeader({
       </div>
 
       {(onEdit || onSendMessage) && (
-        <div className="flex items-center gap-2.5 flex-wrap sm:shrink-0">
+        <div className="flex items-center gap-2.5 flex-wrap sm:shrink-0 w-full sm:w-auto">
           {onEdit && (
             <Button
               type="button"
               onClick={onEdit}
               variant="secondary"
-              className="h-10 px-4 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/15 font-bold text-xs gap-2"
+              className="flex-1 sm:flex-initial h-11 sm:h-10 px-4 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/15 font-bold text-xs gap-2"
             >
               <Edit2 className="w-3.5 h-3.5" />
               تعديل البيانات
@@ -105,7 +105,7 @@ export function AccountDetailHeader({
             <Button
               type="button"
               onClick={onSendMessage}
-              className="h-10 px-4 rounded-xl bg-white text-slate-900 hover:bg-slate-100 font-black text-xs gap-2"
+              className="flex-1 sm:flex-initial h-11 sm:h-10 px-4 rounded-xl bg-white text-slate-900 hover:bg-slate-100 font-black text-xs gap-2"
             >
               <Mail className="w-3.5 h-3.5 text-indigo-600" />
               {messageButtonLabel}
@@ -475,7 +475,7 @@ export function AccountGovernanceCard({
                   type="button"
                   onClick={handlePasswordSubmit}
                   disabled={newPassword.trim().length < 6 || resetPending}
-                  className="flex-1 h-9 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black"
+                  className="flex-1 h-10 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black"
                 >
                   {resetPending ? 'جاري التحديث...' : 'حفظ كلمة المرور'}
                 </Button>
@@ -486,7 +486,7 @@ export function AccountGovernanceCard({
                     setShowPasswordBox(false);
                     setNewPassword('');
                   }}
-                  className="h-9 px-3 rounded-xl text-white/60 hover:text-white hover:bg-white/10 text-xs font-bold"
+                  className="h-10 px-3.5 rounded-xl text-white/60 hover:text-white hover:bg-white/10 text-xs font-bold"
                 >
                   إلغاء
                 </Button>
