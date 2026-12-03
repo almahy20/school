@@ -557,6 +557,7 @@ export type Database = {
       exam_attempts: {
         Row: {
           answers: Json
+          auto_submit_reason: string | null
           completed_at: string | null
           exam_id: string
           id: string
@@ -570,6 +571,7 @@ export type Database = {
         }
         Insert: {
           answers?: Json
+          auto_submit_reason?: string | null
           completed_at?: string | null
           exam_id: string
           id?: string
@@ -583,6 +585,7 @@ export type Database = {
         }
         Update: {
           answers?: Json
+          auto_submit_reason?: string | null
           completed_at?: string | null
           exam_id?: string
           id?: string
@@ -1619,6 +1622,7 @@ export type Database = {
       submit_exam_attempt: {
         Args: {
           p_answers: Json
+          p_auto_submit_reason?: string | null
           p_exam_id: string
           p_parent_id: string
           p_student_id: string

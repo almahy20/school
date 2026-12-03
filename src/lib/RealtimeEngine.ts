@@ -37,6 +37,20 @@ export const SYNCED_TABLES = [
 
 export type SyncedTable = (typeof SYNCED_TABLES)[number];
 
+/**
+ * الجداول المنشورة فعلاً في نشرة `supabase_realtime`.
+ * نُسجّل مستمعي القناة عليها فقط — بقية جداول SYNCED_TABLES غير منشورة
+ * فلا يصل منها أي حدث أصلًا، وتسجيلها كان يزيد اشتراكات الـRealtime بلا داعٍ.
+ */
+const REALTIME_PUBLISHED_TABLES: SyncedTable[] = [
+  'notifications',
+  'conversations',
+  'conversation_messages',
+  'class_chat_rooms',
+  'class_chat_messages',
+  'messages',
+];
+
 const MAX_OPEN_CHANNELS = 1;
 
 export interface RealtimeListenerOptions {
@@ -112,8 +126,8 @@ class RealtimeEngine {
         },
       });
 
-      // ربط جميع الجداول بنفس القناة الواحدة
-      for (const table of SYNCED_TABLES) {
+      // ربط الجداول المنشورة فقط بنفس القناة الواحدة (تقليل اشتراكات list_changes)
+      for (const table of REALTIME_PUBLISHED_TABLES) {
         channel.on(
           'postgres_changes' as any,
           { event: '*', schema: 'public', table },

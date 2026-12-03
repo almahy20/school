@@ -3,7 +3,7 @@ import { useOutletContext } from 'react-router-dom';
 import {
   ArrowRight, Clock, XCircle,
   AlertCircle, Loader2, Check, Sparkles,
-  ShieldAlert, BookOpen, RefreshCw, Timer
+  ShieldAlert, BookOpen, RefreshCw, Timer, PhoneCall
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import {
@@ -59,10 +59,13 @@ export default function ExamTakingView({
     setShowCheatWarning,
     cheatWarningMsg,
     autoSubmitReason,
+    isPaused,
     questions,
     qLoading,
     isExpired,
     isNotStarted,
+    isRestoring,
+    environmentBlocked,
     isSubmitting,
     formatTime,
     updateAnswer,
@@ -204,12 +207,29 @@ export default function ExamTakingView({
               </ul>
             </div>
 
+            {environmentBlocked && (
+              <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 flex items-start gap-3">
+                <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+                <p className="text-xs font-bold text-rose-900 leading-relaxed">
+                  لا يمكن بدء الاختبار الآن: هناك مكالمة هاتفية أو تشغيل صوت/وسائط من تطبيق آخر.
+                  أنهِ المكالمة أو أغلق التطبيق الآخر ثم عد للبدء.
+                </p>
+              </div>
+            )}
+
             <button
               onClick={handleStart}
-              disabled={qLoading || (questions.length === 0 && !qLoading) || isExpired || isNotStarted}
+              disabled={isRestoring || environmentBlocked || qLoading || (questions.length === 0 && !qLoading) || isExpired || isNotStarted}
               className="w-full h-14 rounded-2xl bg-violet-600 hover:bg-violet-700 active:scale-[0.99] text-white font-black text-lg flex items-center justify-center gap-3 transition-all shadow-lg shadow-violet-200 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
-              {qLoading ? (
+              {isRestoring ? (
+                <>
+                  <Loader2 className="w-6 h-6 animate-spin" />
+                  جاري التحقق من محاولتك السابقة...
+                </>
+              ) : environmentBlocked ? (
+                'أغلق المكالمة/الصوت ثم ابدأ'
+              ) : qLoading ? (
                 <>
                   <Loader2 className="w-6 h-6 animate-spin" />
                   جاري تجهيز الأسئلة...
@@ -251,6 +271,25 @@ export default function ExamTakingView({
         onContextMenu={e => e.preventDefault()}
         style={{ userSelect: 'none', WebkitUserSelect: 'none' }}
       >
+        {/* Pause Overlay — يظهر أثناء مكالمة هاتفية أو صوت تطبيق آخر يوقف الاختبار مؤقتاً */}
+        {isPaused && (
+          <div className="fixed inset-0 z-[60] bg-slate-900/85 backdrop-blur-md flex items-center justify-center p-6" dir="rtl">
+            <div className="max-w-md w-full bg-white rounded-[32px] p-8 text-center space-y-4 shadow-2xl">
+              <div className="w-16 h-16 rounded-3xl bg-amber-100 text-amber-600 flex items-center justify-center mx-auto animate-pulse">
+                <PhoneCall className="w-8 h-8" />
+              </div>
+              <h2 className="text-xl font-black text-slate-900">الاختبار متوقف مؤقتاً</h2>
+              <p className="text-sm font-bold text-slate-600 leading-relaxed">
+                تم رصد مكالمة هاتفية أو تشغيل صوت من تطبيق آخر. المؤقّت متوقف الآن،
+                وسيستأنف الاختبار تلقائياً من نفس النقطة بمجرد الانتهاء.
+              </p>
+              <div className="text-xs font-black text-amber-700 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-2">
+                لا تقلق — إجاباتك محفوظة
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Anti-Cheat Warning Banner (shows after each tab switch) */}
         {showCheatWarning && (
           <div className="max-w-[800px] w-full mx-auto mb-4 bg-rose-50 border-2 border-rose-400 rounded-2xl p-4 flex items-start gap-3 animate-in slide-in-from-top duration-300 z-50 shadow-lg shadow-rose-100">
@@ -473,7 +512,11 @@ export default function ExamTakingView({
               {(qs || []).map((q, i) => {
                 if (!q) return null;
                 const given = (ans || {})[q.id] || '';
-                const isCorrect = isExamAnswerCorrect(given, q.correct_answer, q.question_type, q.options);
+                // أولوية حكم السيرفر (is_correct) — هو نفسه مصدر الدرجة النهائية،
+                // ثم الحساب المحلي كخطة بديلة فقط إذا لم يُرسل الحكم
+                const isCorrect = typeof q.is_correct === 'boolean'
+                  ? q.is_correct
+                  : isExamAnswerCorrect(given, q.correct_answer, q.question_type, q.options);
                 const qIsEn = exam.language === 'en' || isEnglishText(q.question_text);
 
                 return (

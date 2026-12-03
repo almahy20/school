@@ -26,6 +26,39 @@ const isAuthEndpoint = (url: string): boolean => {
   }
 };
 
+const isCriticalExamEndpoint = (url: string): boolean => {
+  try {
+    const u = new URL(url);
+    return (
+      u.pathname.includes('/rest/v1/rpc/submit_exam_attempt') ||
+      u.pathname.includes('/rest/v1/rpc/get_exam_review_questions') ||
+      u.pathname.includes('/rest/v1/exam_attempt_drafts')
+    );
+  } catch {
+    return false;
+  }
+};
+
+const isLightweightReadRequest = (url: string, options?: RequestInit): boolean => {
+  const method = (options?.method || 'GET').toUpperCase();
+  if (method !== 'GET' && method !== 'HEAD') return false;
+  try {
+    const u = new URL(url);
+    return u.searchParams.has('limit');
+  } catch {
+    return false;
+  }
+};
+
+const isRpcEndpoint = (url: string): boolean => {
+  try {
+    const u = new URL(url);
+    return u.pathname.includes('/rest/v1/rpc/');
+  } catch {
+    return false;
+  }
+};
+
 const handleAuthFailure = (reason: string) => {
   logger.log(`[Supabase] Auth event: ${reason} — handled by AuthContext`);
 };
@@ -39,9 +72,11 @@ interface CircuitBreaker {
   nextRetryTime: number;
 }
 
-const MAX_FAILURES_BEFORE_OPEN = 5;
-const OPEN_RESET_MS = 30_000;
-const FAILURE_WINDOW_MS = 60_000;
+const MAX_FAILURES_BEFORE_OPEN = 12;
+const OPEN_RESET_MS = 10_000;
+const FAILURE_WINDOW_MS = 30_000;
+const DEFAULT_REQUEST_TIMEOUT_MS = 25_000;
+const RPC_REQUEST_TIMEOUT_MS = 35_000;
 
 const circuit: CircuitBreaker = {
   state: 'closed',
@@ -54,6 +89,16 @@ import { isNetworkError } from '@/utils/networkErrors';
 
 const recordFailure = () => {
   const now = Date.now();
+  if (circuit.state === 'half-open') {
+    circuit.state = 'open';
+    circuit.lastFailTime = now;
+    circuit.nextRetryTime = now + OPEN_RESET_MS;
+    logger.warn(
+      `[Supabase] Circuit Breaker re-OPENED after probe failure. ` +
+      `Pausing non-critical requests for ${OPEN_RESET_MS / 1000}s.`
+    );
+    return;
+  }
   if (now - circuit.lastFailTime > FAILURE_WINDOW_MS) circuit.failCount = 0;
   circuit.failCount++;
   circuit.lastFailTime = now;
@@ -62,7 +107,7 @@ const recordFailure = () => {
     circuit.nextRetryTime = now + OPEN_RESET_MS;
     logger.warn(
       `[Supabase] Circuit Breaker OPEN after ${circuit.failCount} failures. ` +
-      `Pausing new requests for ${OPEN_RESET_MS / 1000}s. ` +
+      `Pausing heavy requests for ${OPEN_RESET_MS / 1000}s. ` +
       `Possible causes: CORS misconfiguration, 504 Gateway Timeout, or no internet.`
     );
   }
@@ -76,7 +121,7 @@ const recordSuccess = () => {
   }
 };
 
-const canMakeRequest = (url: string): boolean => {
+const canMakeRequest = (url: string, options?: RequestInit): boolean => {
   const now = Date.now();
   if (circuit.state === 'closed') return true;
   if (circuit.state === 'open') {
@@ -85,7 +130,9 @@ const canMakeRequest = (url: string): boolean => {
       logger.log('[Supabase] Circuit Breaker HALF-OPEN — testing connectivity...');
       return true;
     }
-    if (isAuthEndpoint(url)) return true;
+    if (isAuthEndpoint(url) || isCriticalExamEndpoint(url) || isLightweightReadRequest(url, options)) {
+      return true;
+    }
     return false;
   }
   return true;
@@ -125,13 +172,13 @@ export const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_ANON_KEY, 
       'x-client-info': 'school-app'
     },
     fetch: async (url, options = {}) => {
-      if (!canMakeRequest(url)) {
+      const urlString = typeof url === 'string' ? url : (url as Request)?.url || '';
+      if (!canMakeRequest(urlString, options)) {
         const retryIn = Math.max(0, Math.ceil((circuit.nextRetryTime - Date.now()) / 1000));
-        logger.debug(`[Supabase] Request blocked by Circuit Breaker (${retryIn}s left): ${typeof url === 'string' ? new URL(url).pathname : url}`);
+        logger.debug(`[Supabase] Request blocked by Circuit Breaker (${retryIn}s left): ${urlString}`);
         throw new Error(`Supabase temporarily unavailable. Retry in ${retryIn}s.`);
       }
 
-      const urlString = typeof url === 'string' ? url : (url as Request)?.url || '';
       let endpointLabel = urlString;
       try {
         const parsedUrl = new URL(urlString);
@@ -179,14 +226,17 @@ export const supabase = createClient<Database>(SUPABASE_URL, SUPABASE_ANON_KEY, 
         externalSignal?.addEventListener('abort', abortFromCaller, { once: true });
       }
 
+      const timeoutMs = isRpcEndpoint(urlString) ? RPC_REQUEST_TIMEOUT_MS : DEFAULT_REQUEST_TIMEOUT_MS;
       const timeoutId = window.setTimeout(() => {
         isTimeout = true;
-        controller.abort(new Error('Request timeout after 20000ms'));
-      }, 20_000);
+        controller.abort(new Error(`Request timeout after ${timeoutMs}ms`));
+      }, timeoutMs);
 
       try {
         const res = await fetch(url, { ...options, signal: controller.signal });
-        recordSuccess();
+        if (res.status < 500) {
+          recordSuccess();
+        }
 
         if (import.meta.env.DEV) {
           profiler.markDbEnd(traceId, res.status);

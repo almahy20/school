@@ -140,7 +140,11 @@ export async function fetchExportData(
       .select('student_id, status, date')
       .eq('school_id', schoolId)
       .gte('date', startDate)
-      .lte('date', endDate),
+      .lte('date', endDate)
+      // ترتيب ثابت حتى يكون "أول سجل لكل (طالب، يوم)" حتميًا عند التكرار
+      .order('date', { ascending: true })
+      .order('created_at', { ascending: true })
+      .order('id', { ascending: true }),
     supabase
       .from('profiles')
       .select('id', { count: 'exact', head: true })
@@ -373,9 +377,15 @@ async function buildClassAttendancePdf(
   data: ExportData,
   opts: { months: number[]; year: number; periodLabel: string },
 ): Promise<Blob> {
+  // ترسيب حتمي: أول سجل لكل (طالب، يوم) هو المعتمد — السجلات المكررة
+  // (جلسات متعددة بنفس اليوم) تُتجاهل بترتيب (date, created_at, id) الثابت
+  // المطبّق في الاستعلام أعلاه.
   const statusByStudentDate = new Map<string, string>();
   data.attendance.forEach((a) => {
-    if (a.date) statusByStudentDate.set(`${a.student_id}|${a.date}`, String(a.status || ''));
+    if (!a.date) return;
+    const key = `${a.student_id}|${a.date}`;
+    if (statusByStudentDate.has(key)) return;
+    statusByStudentDate.set(key, String(a.status || ''));
   });
 
   const sections: SheetSection[] = opts.months.map((month) => {
@@ -425,11 +435,24 @@ export async function exportAcademyArchive(
 
   const zip = new JSZip();
 
-  const classStudentGroups = data.classes.map((cls) => ({
-    cls,
-    students: data.students.filter((s) => s.class_id === cls.id),
-  }));
-  const unclassedStudents = data.students.filter((s) => !s.class_id);
+  // الطلاب المغطّون بفصول موجودة فعلاً + مجموعة "بدون فصل" التي تضم
+  // الطلاب بلا class_id والطلاب "اليتامى" (class_id يشير لفصل غير موجود/محذوف)
+  // حتى لا يختفي أي طالب من الكشوف — الكشف المختلط القديم كان يشملهم.
+  const coveredClassIds = new Set(data.classes.map((c) => c.id));
+  const unclassedStudents = data.students.filter(
+    (s) => !s.class_id || !coveredClassIds.has(s.class_id),
+  );
+  const UNCLASSED: ExportClassRow = { id: '', name: 'بدون فصل' };
+
+  const classStudentGroups: { cls: ExportClassRow; students: ExportStudentRow[] }[] = [
+    ...data.classes.map((cls) => ({
+      cls,
+      students: data.students.filter((s) => s.class_id === cls.id),
+    })),
+  ];
+  if (unclassedStudents.length > 0) {
+    classStudentGroups.push({ cls: UNCLASSED, students: unclassedStudents });
+  }
 
   if (includes.grades) {
     for (const { cls, students } of classStudentGroups) {
@@ -448,12 +471,6 @@ export async function exportAcademyArchive(
       if (students.length === 0) continue;
       const blob = await buildClassRosterPdf(cls.name, students, data, label);
       zip.file(`rosters/${sanitizeFileName(cls.name)}.pdf`, blob);
-    }
-    if (unclassedStudents.length > 0) {
-      zip.file(
-        'rosters/بدون فصل.pdf',
-        await buildClassRosterPdf('بدون فصل', unclassedStudents, data, label),
-      );
     }
   }
 

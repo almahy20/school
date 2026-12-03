@@ -76,38 +76,41 @@ export function QueryStateHandler({
   const isRestoring = useIsRestoring();
   const [showTimeoutError, setShowTimeoutError] = React.useState(false);
   const loadingStartRef = React.useRef<number>(0);
+  const lastLoadDurationRef = React.useRef<number>(0);
 
   // ✅ Watchdog: لو التحميل طول عن 15 ثانية، اظهر زر إعادة محاولة
   React.useEffect(() => {
-    let timer: NodeJS.Timeout | null = null;
-    
+    let timer: ReturnType<typeof setTimeout> | null = null;
+
     if (loading && !isRefetching && !error) {
-      loadingStartRef.current = Date.now();
-      
+      if (loadingStartRef.current === 0) {
+        loadingStartRef.current = Date.now();
+        lastLoadDurationRef.current = 0;
+      }
+
       timer = setTimeout(() => {
+        if (loadingStartRef.current > 0) {
+          lastLoadDurationRef.current = Date.now() - loadingStartRef.current;
+        }
         setShowTimeoutError(true);
       }, 15000); // 15 ثانية
     } else {
-      // Reset timeout error when loading completes
-      if (showTimeoutError) {
-        setShowTimeoutError(false);
-      }
-      
-      // Log slow loading (only if it took more than 5 seconds)
+      setShowTimeoutError(false);
+
       if (loadingStartRef.current > 0) {
-        const loadDuration = Date.now() - loadingStartRef.current;
-        if (loadDuration > 5000) {
-          logger.log(`⏱️ [QueryStateHandler] Loading took ${Math.round(loadDuration / 1000)}s (slow but successful)`);
+        const elapsed = Date.now() - loadingStartRef.current;
+        lastLoadDurationRef.current = elapsed;
+        if (!error && elapsed > 5000) {
+          logger.log(`⏱️ [QueryStateHandler] Loading took ${Math.round(elapsed / 1000)}s (slow but successful)`);
         }
-        // Reset the ref
         loadingStartRef.current = 0;
       }
     }
-    
+
     return () => {
       if (timer) clearTimeout(timer);
     };
-  }, [loading, isRefetching, showTimeoutError, error]); // error included to reset timer when error appears
+  }, [loading, isRefetching, error]);
 
   // Use either the real error or the timeout error
   const finalError = error || (showTimeoutError ? new Error('تأخرت الاستجابة من السيرفر') : null);
@@ -118,7 +121,9 @@ export function QueryStateHandler({
   // 1. Error State
   if (finalError) {
     const isTimeout = showTimeoutError && !error;
-    const loadDuration = Date.now() - loadingStartRef.current;
+    const loadDuration = loadingStartRef.current > 0
+      ? Date.now() - loadingStartRef.current
+      : lastLoadDurationRef.current;
     
     // Log error for debugging
     logger.error('[QueryStateHandler] Error details:', {

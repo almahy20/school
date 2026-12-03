@@ -10,6 +10,7 @@
 -- التغييرات:
 --   1. electronic_exams.max_attempts — الحد الأساسي للمحاولات (1 افتراضياً)
 --   2. exam_attempts.attempt_number — رقم كل محاولة للطالب في نفس الاختبار
+--   2ب. exam_attempts.auto_submit_reason — سبب الإنهاء الإجباري (خروج متعمد/تجاوز مخالفات)
 --   3. إزالة قيد المحاولة الواحدة UNIQUE (exam_id, student_id)
 --      واستبداله بـ UNIQUE (exam_id, student_id, attempt_number)
 --   4. جدول exam_retake_grants — سجل منح المحاولات الإضافية لكل طالب
@@ -41,6 +42,18 @@ ALTER TABLE public.exam_attempts
 ALTER TABLE public.exam_attempts
   ADD CONSTRAINT exam_attempts_attempt_number_check
   CHECK (attempt_number >= 1);
+
+-- ── 2-ب) سبب الإنهاء الإجباري (غش/خروج متعمد) ───────────────────────────────
+-- يُخزَّن فقط عند التسليم التلقائي: intentional_exit أو max_violations
+-- (NULL يعني تسليم طبيعي أو انتهاء وقت — لا يُعد غشاً)
+ALTER TABLE public.exam_attempts
+  ADD COLUMN IF NOT EXISTS auto_submit_reason TEXT;
+
+ALTER TABLE public.exam_attempts
+  DROP CONSTRAINT IF EXISTS exam_attempts_auto_submit_reason_check;
+ALTER TABLE public.exam_attempts
+  ADD CONSTRAINT exam_attempts_auto_submit_reason_check
+  CHECK (auto_submit_reason IS NULL OR auto_submit_reason IN ('intentional_exit', 'max_violations'));
 
 -- ── 3) فك قيد المحاولة الواحدة ──────────────────────────────────────────────
 ALTER TABLE public.exam_attempts DROP CONSTRAINT IF EXISTS exam_attempts_unique_student;
@@ -145,13 +158,17 @@ $$;
 GRANT EXECUTE ON FUNCTION public.grant_exam_retake(UUID, UUID) TO authenticated;
 
 -- ── 6) submit_exam_attempt — حصر المحاولات بالحد المسموح (أساس + منح) ────────
+-- نحذف التوقيع القديم (بلا سبب التسليم) لتفادي غموض دالة Postgres عند الإضافة
+DROP FUNCTION IF EXISTS public.submit_exam_attempt(UUID, UUID, UUID, JSONB, INT, INT);
+
 CREATE OR REPLACE FUNCTION public.submit_exam_attempt(
   p_exam_id            UUID,
   p_student_id         UUID,
   p_parent_id          UUID,
   p_answers            JSONB,
   p_time_spent_seconds INT,
-  p_tab_switches_count INT DEFAULT 0
+  p_tab_switches_count INT DEFAULT 0,
+  p_auto_submit_reason TEXT DEFAULT NULL
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -174,7 +191,14 @@ DECLARE
   v_granted          INT := 0;
   v_last_number      INT := 0;
   v_attempt_number   INT := 1;
+  v_auto_reason      TEXT;
 BEGIN
+  -- تصفية سبب الإنهاء الإجباري: نقبل فقط القيم المعتمدة وإلا NULL
+  v_auto_reason := CASE
+    WHEN p_auto_submit_reason IN ('intentional_exit', 'max_violations') THEN p_auto_submit_reason
+    ELSE NULL
+  END;
+
   -- أ) التحقق من وجود الاختبار ومعرفة المدرسة والحد الأساسي للمحاولات
   -- (نقبل التسليم حتى لو تم إغلاق الاختبار أثناء حل الطالب)
   SELECT school_id, COALESCE(max_attempts, 1)
@@ -250,20 +274,21 @@ BEGIN
     v_given   := COALESCE((p_answers->>(v_question.id::TEXT)), '');
     v_correct := COALESCE(v_question.correct_answer, '');
 
-    v_is_correct := public.check_exam_answer_matches(v_given, v_correct, v_question.question_type);
+    v_is_correct := public.check_exam_answer_matches(v_given, v_correct, v_question.question_type, v_question.options);
 
     IF v_is_correct THEN
       v_score := v_score + 1;
     END IF;
 
-    -- بناء كائن السؤال مع الإجابة النموذجية المعتمدة
+    -- بناء كائن السؤال مع الإجابة النموذجية المعتمدة وحكم السيرفر
     v_question_obj := jsonb_build_object(
       'id',             v_question.id,
       'question_type',  v_question.question_type,
       'question_text',  v_question.question_text,
       'options',        v_question.options,
       'correct_answer', v_question.correct_answer,
-      'order_index',    v_question.order_index
+      'order_index',    v_question.order_index,
+      'is_correct',     v_is_correct
     );
     v_questions_json := v_questions_json || jsonb_build_array(v_question_obj);
   END LOOP;
@@ -278,6 +303,7 @@ BEGIN
     total_score,
     time_spent_seconds,
     tab_switches_count,
+    auto_submit_reason,
     attempt_number,
     started_at,
     completed_at
@@ -290,6 +316,7 @@ BEGIN
     v_total,
     p_time_spent_seconds,
     p_tab_switches_count,
+    v_auto_reason,
     v_attempt_number,
     NOW(),
     NOW()
@@ -310,7 +337,7 @@ BEGIN
 END;
 $$;
 
-GRANT EXECUTE ON FUNCTION public.submit_exam_attempt(UUID, UUID, UUID, JSONB, INT, INT)
+GRANT EXECUTE ON FUNCTION public.submit_exam_attempt(UUID, UUID, UUID, JSONB, INT, INT, TEXT)
   TO authenticated, service_role;
 
 -- ── 7) get_parent_electronic_exams — الحد المسموح (أساس + منح) والمستهلك ─────
@@ -352,6 +379,8 @@ BEGIN
       ee.available_from,
       ee.available_until,
       ee.language,
+      ee.question_time_limit_seconds,
+      ee.prevent_backtracking,
       COALESCE(ee.max_attempts, 1) + COALESCE((
         SELECT COUNT(*)::int FROM public.exam_retake_grants g
         WHERE g.exam_id = ee.id AND g.student_id = ps.student_id
@@ -436,6 +465,15 @@ BEGIN
     RAISE NOTICE 'exam_attempts.attempt_number جاهز';
   ELSE
     RAISE WARNING 'exam_attempts.attempt_number غير موجود — فشل التعديل';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1 FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = 'exam_attempts' AND column_name = 'auto_submit_reason'
+  ) THEN
+    RAISE NOTICE 'exam_attempts.auto_submit_reason جاهز';
+  ELSE
+    RAISE WARNING 'exam_attempts.auto_submit_reason غير موجود — فشل التعديل';
   END IF;
 
   IF EXISTS (

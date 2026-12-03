@@ -25,6 +25,8 @@ export interface ExamQuestion {
   correct_answer: string;
   order_index: number;
   created_at: string;
+  /** حكم السيرفر على إجابة الطالب في هذه المحاولة (يُعاد مع أسئلة نتيجة التسليم) */
+  is_correct?: boolean;
 }
 
 export interface ElectronicExam {
@@ -119,6 +121,8 @@ export interface ExamAttempt {
   total_score: number;
   time_spent_seconds: number;
   tab_switches_count: number; // anti-cheat: number of tab/window switches during exam
+  /** سبب الإنهاء الإجباري إن وُجد: خروج متعمد من التطبيق أو تجاوز حد المخالفات */
+  auto_submit_reason?: 'intentional_exit' | 'max_violations' | null;
   /** رقم المحاولة للطالب في نفس الاختبار — يبدأ من 1 */
   attempt_number?: number;
   started_at: string;
@@ -1029,6 +1033,7 @@ export function useSubmitExamAttempt() {
       timeSpentSeconds,
       questions,
       tabSwitchesCount = 0,
+      autoSubmitReason = null,
     }: {
       examId: string;
       studentId: string;
@@ -1036,6 +1041,8 @@ export function useSubmitExamAttempt() {
       timeSpentSeconds: number;
       questions: ExamQuestion[];
       tabSwitchesCount?: number;
+      /** سبب الإنهاء الإجباري: خروج متعمد من التطبيق أو تجاوز حد المخالفات */
+      autoSubmitReason?: 'intentional_exit' | 'max_violations' | null;
     }) => {
       if (!user?.id) throw new Error('المستخدم غير مسجّل الدخول');
 
@@ -1052,19 +1059,69 @@ export function useSubmitExamAttempt() {
         logger.warn('[Exam] Proactive session check warning:', e);
       }
 
-      // 🔄 2. محاولة الإرسال عبر الـ RPC
-      let rpcResult: any = null;
-      let rpcError: any = null;
-
-      try {
-        const res = await db.rpc('submit_exam_attempt', {
+      // 🔄 2. دالة استدعاء الـ RPC مع دعم التوقيعين (7 معاملات أو 6 بدون p_auto_submit_reason)
+      let useSevenArgs = true;
+      const callSubmitRpc = async (withAutoReason: boolean) => {
+        const payload: Record<string, any> = {
           p_exam_id:            examId,
           p_student_id:         studentId,
           p_parent_id:          user.id,
           p_answers:            answers,
           p_time_spent_seconds: timeSpentSeconds,
           p_tab_switches_count: tabSwitchesCount,
-        });
+        };
+        if (withAutoReason) {
+          payload.p_auto_submit_reason = autoSubmitReason;
+        }
+        return db.rpc('submit_exam_attempt', payload);
+      };
+
+      const isMissingSignatureErr = (err: any) => {
+        const msg = String(err?.message || '');
+        return (
+          err?.code === 'PGRST202' ||
+          err?.code === '42883' ||
+          /p_auto_submit_reason|could not find the function|function .* does not exist/i.test(msg)
+        );
+      };
+
+      const isJwtExpiredErr = (err: any) => {
+        const msg = String(err?.message || '');
+        return (
+          msg.includes('JWT') ||
+          msg.includes('expired') ||
+          msg.includes('token') ||
+          err?.code === 'PGRST301' ||
+          err?.status === 401
+        );
+      };
+
+      const isTransientErr = (err: any) => {
+        const msg = String(err?.message || '');
+        return (
+          err?.isCorsOrNetwork === true ||
+          err?.status === 502 ||
+          err?.status === 503 ||
+          err?.status === 504 ||
+          /timeout|timed out|failed to fetch|network|temporarily unavailable|502|503|504/i.test(msg)
+        );
+      };
+
+      let rpcResult: any = null;
+      let rpcError: any = null;
+
+      const execWithSignatureFallback = async () => {
+        let res = await callSubmitRpc(useSevenArgs);
+        if (res.error && useSevenArgs && isMissingSignatureErr(res.error)) {
+          logger.warn('[Exam] 7-arg submit_exam_attempt not found, retrying 6-arg signature:', res.error.message);
+          useSevenArgs = false;
+          res = await callSubmitRpc(false);
+        }
+        return res;
+      };
+
+      try {
+        const res = await execWithSignatureFallback();
         rpcResult = res.data;
         rpcError = res.error;
       } catch (err) {
@@ -1072,27 +1129,32 @@ export function useSubmitExamAttempt() {
       }
 
       // 🔄 3. إذا حدث خطأ JWT expired أثناء الـ RPC — نجدد التوكن ونعيد المحاولة فوراً
-      if (
-        rpcError &&
-        (rpcError.message?.includes('JWT') ||
-         rpcError.message?.includes('expired') ||
-         rpcError.message?.includes('token') ||
-         rpcError.code === 'PGRST301' ||
-         rpcError.status === 401)
-      ) {
+      if (rpcError && isJwtExpiredErr(rpcError)) {
         logger.warn('[Exam] JWT expired during submit_exam_attempt RPC, refreshing session and retrying...');
         const { error: refreshErr } = await supabase.auth.refreshSession();
         if (!refreshErr) {
-          const retryRes = await db.rpc('submit_exam_attempt', {
-            p_exam_id:            examId,
-            p_student_id:         studentId,
-            p_parent_id:          user.id,
-            p_answers:            answers,
-            p_time_spent_seconds: timeSpentSeconds,
-            p_tab_switches_count: tabSwitchesCount,
-          });
-          rpcResult = retryRes.data;
-          rpcError = retryRes.error;
+          try {
+            const retryRes = await execWithSignatureFallback();
+            rpcResult = retryRes.data;
+            rpcError = retryRes.error;
+          } catch (err) {
+            rpcError = err;
+          }
+        }
+      }
+
+      // 🔄 3-ب. إعادة محاولة تلقائية للأخطاء الشبكية أو خنق السيرفر العابر قبل الاستسلام
+      if ((rpcError || !rpcResult) && isTransientErr(rpcError)) {
+        for (const delayMs of [600, 1200]) {
+          await new Promise((r) => setTimeout(r, delayMs));
+          try {
+            const retryRes = await execWithSignatureFallback();
+            rpcResult = retryRes.data;
+            rpcError = retryRes.error;
+            if (!rpcError && rpcResult) break;
+          } catch (err) {
+            rpcError = err;
+          }
         }
       }
 
@@ -1103,25 +1165,37 @@ export function useSubmitExamAttempt() {
       }
 
       if (rpcError || !rpcResult) {
-        logger.warn('[Exam] submit_exam_attempt RPC failed, trying resilient direct save fallback:', rpcError?.message);
+        logger.warn('[Exam] submit_exam_attempt RPC failed, checking safe review fallback:', rpcError?.message);
 
-        // Fetch questions with correct answers via secure RPC
-        let reviewQuestions = questions;
+        // نحاول جلب الأسئلة مع الإجابات النموذجية عبر RPC فقط (متاح إن وجدت محاولة سابقة للطالب أو للمعلم)
+        let reviewQuestions: ExamQuestion[] | null = null;
         try {
           const { data: revData } = await db.rpc('get_exam_review_questions', { p_exam_id: examId });
-          if (revData && revData.length > 0) {
+          if (Array.isArray(revData) && revData.length > 0 && revData.some((q: any) => Boolean(q?.correct_answer && String(q.correct_answer).trim()))) {
             reviewQuestions = revData as ExamQuestion[];
           }
         } catch { /* ignore */ }
 
-        // Calculate score with flexible Arabic tolerance
+        // 🛑 مهم: أسئلة الطالب العادية لا تحتوي على correct_answer لأسباب أمنية.
+        // إذا لم نحصل على الإجابات النموذجية الحقيقية، يُمنع منعاً باتاً حفظ درجة 0 وهمية في قاعدة البيانات!
+        // نُبقي المسودة والنسخة المحلية محفوظتين ونُرجع خطأ واضحاً ليتمكن الطالب من إعادة الإرسال بأمان.
+        if (!reviewQuestions) {
+          throw new Error(
+            rpcError?.message ||
+            'تعذر إتمام تصحيح الاختبار من السيرفر حالياً. إجاباتك محفوظة ولن تضيع — يرجى المحاولة مرة أخرى.'
+          );
+        }
+
+        // Calculate score with flexible Arabic tolerance — مع تثبيت حكم كل سؤال
+        // (is_correct) لتطابق الشاشة الدرجة المحسوبة في هذا المسار الاحتياطي
         let calculatedScore = 0;
-        reviewQuestions.forEach((q) => {
+        const scoredQuestions: ExamQuestion[] = reviewQuestions.map((q) => {
           const given = answers[q.id];
-          if (q.correct_answer && isExamAnswerCorrect(given, q.correct_answer, q.question_type, q.options)) {
-            calculatedScore++;
-          }
+          const ok = !!(q.correct_answer && isExamAnswerCorrect(given, q.correct_answer, q.question_type, q.options));
+          if (ok) calculatedScore++;
+          return { ...q, is_correct: ok };
         });
+        reviewQuestions = scoredQuestions;
 
         // Direct fallback: insert a new attempt row (كل محاولة صف مستقل برقمها)
         const { data: lastAttempt } = await db
@@ -1146,6 +1220,7 @@ export function useSubmitExamAttempt() {
             total_score:        reviewQuestions.length,
             time_spent_seconds: timeSpentSeconds,
             tab_switches_count: tabSwitchesCount,
+            auto_submit_reason: autoSubmitReason,
             attempt_number:     nextAttemptNumber,
             completed_at:       new Date().toISOString(),
           })

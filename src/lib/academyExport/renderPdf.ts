@@ -378,7 +378,8 @@ export interface SheetRenderOptions {
 interface SectionMeasure {
   headingH: number;
   theadH: number;
-  rowH: number;
+  /** ارتفاع كل صف على حدة (قد تتفاوت الصفوف في المحتوى الطويل) */
+  rowHs: number[];
 }
 
 const TITLE_BLOCK_HTML = (title: string, subtitle?: string) => `
@@ -388,7 +389,7 @@ const TITLE_BLOCK_HTML = (title: string, subtitle?: string) => `
   </div>`;
 
 const CONTINUATION_HTML = (title: string) => `
-  <div style="font-size:13px;font-weight:900;color:#334155;border-bottom:2px solid #cbd5e1;padding-bottom:8px;margin-bottom:14px;">
+  <div data-sheet-continuation style="font-size:13px;font-weight:900;color:#334155;border-bottom:2px solid #cbd5e1;padding-bottom:8px;margin-bottom:14px;">
     تابع — ${escapeHtml(title)}
   </div>`;
 
@@ -400,7 +401,7 @@ const FOOTER_HTML = `
 
 function sectionHtml(section: SheetSection, compact?: boolean, wideFirst?: boolean): string {
   const heading = section.heading
-    ? `<div style="margin:14px 0 8px;font-size:15px;font-weight:900;color:#1e293b;">${escapeHtml(section.heading)}</div>`
+    ? `<div data-sheet-heading style="margin:14px 0 8px;font-size:15px;font-weight:900;color:#1e293b;">${escapeHtml(section.heading)}</div>`
     : '';
   return `${heading}${buildTableHtml(section.headers, section.rows, { compact, wideFirst })}`;
 }
@@ -429,30 +430,29 @@ export async function renderSheetToPdfBlob(options: SheetRenderOptions): Promise
 
   const measures: SectionMeasure[] = [];
   let titleH = 0;
+  let contH = 0;
 
+  // قياس بكل الصفوف فعليًا — الارتفاعات قد تتفاوت ولا يصح افتراض تساويها
   const measureHandle = withHiddenContainer(widthPx, (container) => {
-    // قياس بعيّنة فقط (أول صف + آخر صف) — كل الصفوف بنفس الارتفاع (nowrap بلا التفاف)
-    container.innerHTML = `${TITLE_BLOCK_HTML(title, subtitle)}${sections
-      .map((s) => {
-        const sample =
-          s.rows.length > 1 ? [s.rows[0], s.rows[s.rows.length - 1]] : s.rows;
-        return sectionHtml({ ...s, rows: sample }, compact, wideFirst);
-      })
+    container.innerHTML = `${TITLE_BLOCK_HTML(title, subtitle)}${CONTINUATION_HTML(title)}${sections
+      .map((s) => sectionHtml(s, compact, wideFirst))
       .join('')}${FOOTER_HTML}`;
   });
   try {
     const rectOf = (el: Element | null) => (el ? (el as HTMLElement).getBoundingClientRect().height : 0);
-    const titleEl = measureHandle.element.querySelector('[data-sheet-title]');
-    titleH = rectOf(titleEl);
+    titleH = rectOf(measureHandle.element.querySelector('[data-sheet-title]'));
+    contH = rectOf(measureHandle.element.querySelector('[data-sheet-continuation]'));
     const tables = measureHandle.element.querySelectorAll('table');
     tables.forEach((tbl) => {
       const theadH = rectOf(tbl.querySelector('thead tr'));
-      const sampleRowHs = Array.from(tbl.querySelectorAll('tbody tr')).map((tr) => rectOf(tr));
-      const headingEl = tbl.previousElementSibling?.matches('div') ? tbl.previousElementSibling : null;
+      const rowHs = Array.from(tbl.querySelectorAll('tbody tr')).map((tr) => rectOf(tr));
+      const headingEl = tbl.previousElementSibling?.matches('[data-sheet-heading]')
+        ? tbl.previousElementSibling
+        : null;
       measures.push({
         headingH: rectOf(headingEl),
         theadH,
-        rowH: sampleRowHs.length > 0 ? Math.max(...sampleRowHs) : 0,
+        rowHs,
       });
     });
   } finally {
@@ -468,12 +468,14 @@ export async function renderSheetToPdfBlob(options: SheetRenderOptions): Promise
   const pages: Slice[][] = [];
   let curPage: Slice[] = [];
   let used = 0;
+  // سعة الصفحة الأولى تُخصم منها ترويسة العنوان؛ صفحات الاستمرار تُخصم
+  // منها ترويسة «تابع —» المتكررة في كل صفحة
   let cap = usable - titleH;
   const sectionsOnPage = new Set<number>();
 
   for (let s = 0; s < sections.length; s += 1) {
     const { rows } = sections[s];
-    const m = measures[s] || { headingH: 0, theadH: 0, rowH: 0 };
+    const m = measures[s] || { headingH: 0, theadH: 0, rowHs: [] };
 
     if (rows.length === 0) {
       // قسم بلا صفوف — يظهر عنوانه ورأس جدوله فقط
@@ -482,7 +484,7 @@ export async function renderSheetToPdfBlob(options: SheetRenderOptions): Promise
         pages.push(curPage);
         curPage = [];
         used = 0;
-        cap = usable;
+        cap = usable - contH;
         sectionsOnPage.clear();
       }
       curPage.push({ sec: s, from: 0, to: 0 });
@@ -495,13 +497,13 @@ export async function renderSheetToPdfBlob(options: SheetRenderOptions): Promise
     while (i < rows.length) {
       const firstOnPage = !sectionsOnPage.has(s);
       const extra = firstOnPage ? m.headingH + m.theadH : 0;
-      const rowH = m.rowH;
+      const rowH = m.rowHs[i] ?? 0;
 
       if (curPage.length > 0 && used + extra + rowH > cap) {
         pages.push(curPage);
         curPage = [];
         used = 0;
-        cap = usable;
+        cap = usable - contH;
         sectionsOnPage.clear();
         continue; // أعد المحاولة على الصفحة الجديدة (firstOnPage يعود صحيحًا)
       }

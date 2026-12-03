@@ -5,9 +5,28 @@ export type ExamExitReason = 'user_leave' | 'unpinned' | 'multi_window';
 export interface ExamGuardStatus {
   isExamActive: boolean;
   isCallActive: boolean;
+  isExternalAudioActive?: boolean;
   isPinned: boolean;
   phonePermissionGranted: boolean;
 }
+
+export interface ExamEnvironment {
+  /** مكالمة هاتفية أو VoIP جارية الآن */
+  callActive: boolean;
+  /** تطبيق آخر يشغّل وسائط/صوت */
+  musicActive: boolean;
+  /** وضع الصوت الحالي من AudioManager */
+  audioMode: number;
+  /** أي مصدر صوت خارجي نشط (مكالمة أو وسائط) */
+  externalAudioActive: boolean;
+}
+
+const SAFE_ENVIRONMENT: ExamEnvironment = {
+  callActive: false,
+  musicActive: false,
+  audioMode: 0,
+  externalAudioActive: false,
+};
 
 export interface ExamGuardStartResult {
   locked: boolean;
@@ -19,6 +38,7 @@ interface ExamGuardPluginInterface {
   startExamLock(): Promise<ExamGuardStartResult>;
   stopExamLock(): Promise<{ locked: boolean }>;
   getStatus(): Promise<ExamGuardStatus>;
+  checkEnvironment(): Promise<ExamEnvironment>;
   addListener(
     eventName: 'examExitDetected',
     listenerFunc: (data: { reason: ExamExitReason; isCallActive: boolean }) => void,
@@ -26,6 +46,10 @@ interface ExamGuardPluginInterface {
   addListener(
     eventName: 'callStateChanged',
     listenerFunc: (data: { active: boolean; state: number }) => void,
+  ): Promise<PluginListenerHandle>;
+  addListener(
+    eventName: 'externalAudioDetected',
+    listenerFunc: (data: { active: boolean }) => void,
   ): Promise<PluginListenerHandle>;
   addListener(
     eventName: 'windowFocusLost',
@@ -40,6 +64,20 @@ export function isNativeAndroid(): boolean {
     return Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
   } catch {
     return false;
+  }
+}
+
+/**
+ * فحص بيئة الجهاز قبل بدء الاختبار (أندرويد فقط): يكشف مكالمة/صوت تطبيق آخر جارٍ.
+ * على الويب أو عند فشل الاستدعاء يعيد بيئة آمنة.
+ */
+export async function checkExamEnvironment(): Promise<ExamEnvironment> {
+  if (!isNativeAndroid()) return SAFE_ENVIRONMENT;
+  try {
+    const env = await ExamGuardNative.checkEnvironment();
+    return { ...SAFE_ENVIRONMENT, ...env };
+  } catch {
+    return SAFE_ENVIRONMENT;
   }
 }
 
@@ -84,6 +122,7 @@ export async function stopExamGuard(): Promise<void> {
 export interface ExamGuardHandlers {
   onExitDetected?: (data: { reason: ExamExitReason; isCallActive: boolean }) => void;
   onCallStateChanged?: (data: { active: boolean; state: number }) => void;
+  onExternalAudioDetected?: (data: { active: boolean }) => void;
   onWindowFocusLost?: (data: { isPinned: boolean }) => void;
 }
 
@@ -107,6 +146,14 @@ export function attachExamGuardListeners(handlers: ExamGuardHandlers): () => voi
       }
       if (handlers.onCallStateChanged) {
         const h = await ExamGuardNative.addListener('callStateChanged', handlers.onCallStateChanged);
+        if (disposed) {
+          void h.remove();
+        } else {
+          handles.push(h);
+        }
+      }
+      if (handlers.onExternalAudioDetected) {
+        const h = await ExamGuardNative.addListener('externalAudioDetected', handlers.onExternalAudioDetected);
         if (disposed) {
           void h.remove();
         } else {

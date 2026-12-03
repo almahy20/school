@@ -1,9 +1,12 @@
-import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { describe, it, expect, vi, afterEach } from "vitest";
+import { render, screen, act } from "@testing-library/react";
 import { QueryStateHandler } from "../components/QueryStateHandler";
 import React from "react";
 
 describe("QueryStateHandler", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
   it("should keep children interactive when isRefetching is true", () => {
     const onRetry = vi.fn();
     render(
@@ -60,5 +63,30 @@ describe("QueryStateHandler", () => {
     // Should show content, NOT skeleton (background refetch shows content)
     expect(screen.getByTestId("content")).toBeInTheDocument();
     expect(screen.queryByTestId("custom-skeleton")).not.toBeInTheDocument();
+  });
+
+  it("reports realistic elapsed seconds (not epoch ms) when timeout or error occurs", () => {
+    vi.useFakeTimers();
+    const onRetry = vi.fn();
+
+    const { rerender } = render(
+      <QueryStateHandler loading={true} error={null} data={null} onRetry={onRetry}>
+        <div>Content</div>
+      </QueryStateHandler>
+    );
+
+    act(() => {
+      vi.advanceTimersByTime(15000);
+    });
+
+    expect(screen.getByText(/استمرت المحاولة 15 ثانية/)).toBeInTheDocument();
+
+    rerender(
+      <QueryStateHandler loading={false} error={new Error("Request failed")} data={null} onRetry={onRetry}>
+        <div>Content</div>
+      </QueryStateHandler>
+    );
+
+    expect(screen.getByText("حدث خطأ في الاتصال")).toBeInTheDocument();
   });
 });

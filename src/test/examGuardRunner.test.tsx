@@ -15,6 +15,7 @@ let nativeMode = false;
 let nativeHandlers: {
   onExitDetected?: (data: { reason: 'user_leave' | 'unpinned' | 'multi_window'; isCallActive: boolean }) => void;
   onCallStateChanged?: (data: { active: boolean; state: number }) => void;
+  onExternalAudioDetected?: (data: { active: boolean }) => void;
   onWindowFocusLost?: (data: { isPinned: boolean }) => void;
 } = {};
 
@@ -88,6 +89,7 @@ vi.mock('@/hooks/queries/useElectronicExams', () => ({
 
 vi.mock('@/lib/examGuard', () => ({
   isNativeAndroid: () => nativeMode,
+  checkExamEnvironment: () => Promise.resolve({ callActive: false, musicActive: false, audioMode: 0, externalAudioActive: false }),
   startExamGuard: (...args: unknown[]) => mockStartExamGuard(...args),
   stopExamGuard: (...args: unknown[]) => mockStopExamGuard(...args),
   attachExamGuardListeners: (handlers: typeof nativeHandlers) => {
@@ -162,7 +164,7 @@ describe('useExamRunner Anti-Cheat & Resilience', () => {
     expect(mockStopExamGuard).toHaveBeenCalled();
   });
 
-  it('excuses incoming cellular calls on native Android without auto-submitting', async () => {
+  it('pauses the exam (no violation) while a cellular call is active and resumes after it ends', async () => {
     nativeMode = true;
     const { result } = renderHook(() =>
       useExamRunner({ exam: mockExam, studentId: 'student-1' }),
@@ -176,17 +178,31 @@ describe('useExamRunner Anti-Cheat & Resilience', () => {
       nativeHandlers.onCallStateChanged?.({ active: true, state: 1 });
     });
 
-    expect(mockSaveDraft).toHaveBeenCalled();
+    // سياسة: المكالمة تُوقف الاختبار مؤقتاً بلا أي مخالفة
+    expect(result.current.isPaused).toBe(true);
+    expect(result.current.tabSwitchCount).toBe(0);
+    expect(result.current.showCheatWarning).toBe(false);
 
-    // Even if exit/focus events fire during an active call, exam is not auto-submitted
+    // حتى لو أطلق النظام أحداث الخروج/فقدان التركيز/الصوت أثناء المكالمة النشطة، لا تسليم ولا مخالفة إضافية
     act(() => {
       nativeHandlers.onExitDetected?.({ reason: 'user_leave', isCallActive: true });
       nativeHandlers.onWindowFocusLost?.({ isPinned: true });
+      nativeHandlers.onExternalAudioDetected?.({ active: true });
     });
 
     expect(mockSubmitAsync).not.toHaveBeenCalled();
     expect(result.current.screen).toBe('taking');
     expect(result.current.tabSwitchCount).toBe(0);
+    expect(result.current.isPaused).toBe(true);
+
+    // انتهاء المكالمة → استئناف تلقائي بلا تسليم
+    act(() => {
+      nativeHandlers.onCallStateChanged?.({ active: false, state: 0 });
+      nativeHandlers.onExternalAudioDetected?.({ active: false });
+    });
+
+    expect(result.current.isPaused).toBe(false);
+    expect(mockSubmitAsync).not.toHaveBeenCalled();
   });
 
   it('warns on first floating window focus loss and auto-submits on second', async () => {

@@ -84,6 +84,7 @@ vi.mock('@/hooks/useExamRunner', async () => {
         setShowCheatWarning: vi.fn(),
         cheatWarningMsg: '',
         autoSubmitReason: null,
+        isPaused: false,
         questions: [
           {
             id: 'q1',

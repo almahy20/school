@@ -33,18 +33,36 @@ function getScoreConfig(pct: number) {
   return           { bg: 'bg-rose-50',   text: 'text-rose-700',   ring: 'ring-rose-200',   bar: 'bg-rose-400',   label: 'ضعيف'   };
 }
 
-function IntegrityBadge({ count }: { count: number }) {
-  if (count <= 0) return null; // Do not show anything if the student did not commit any infractions
-  if (count <= 2) return (
-    <div className="flex items-center gap-1 bg-amber-50 text-amber-700 px-2 py-1 rounded-xl text-[10px] font-black" title={`تم رصد ${count} خروج من شاشة الاختبار`}>
-      <ShieldAlert className="w-3 h-3" />
-      <span>{count} مخالفة</span>
-    </div>
-  );
+/** يبني سبباً نصياً واضحاً لعلامة النزاهة بناءً على سبب التسليم التلقائي وعدد المخالفات */
+function getIntegrityInfo(attempt: ExamAttempt): { text: string; severe: boolean } | null {
+  const count = attempt.tab_switches_count ?? 0;
+  if (attempt.auto_submit_reason === 'intentional_exit') {
+    return { text: 'غش: خروج متعمد من التطبيق أثناء الاختبار — تم التسليم تلقائياً', severe: true };
+  }
+  if (attempt.auto_submit_reason === 'max_violations') {
+    return { text: `غش: تكرار مغادرة شاشة الاختبار (${count} مخالفة) — تسليم تلقائي`, severe: true };
+  }
+  if (count > 0) {
+    return {
+      text: count >= 3 ? `اشتباه غش: ${count} مخالفة مغادرة لشاشة الاختبار` : `${count} مخالفة مغادرة لشاشة الاختبار`,
+      severe: count >= 3,
+    };
+  }
+  return null; // الطالب لم يرتكب أي مخالفة — لا نعرض شيئاً
+}
+
+function IntegrityBadge({ attempt }: { attempt: ExamAttempt }) {
+  const info = getIntegrityInfo(attempt);
+  if (!info) return null;
   return (
-    <div className="flex items-center gap-1 bg-rose-50 text-rose-700 px-2 py-1 rounded-xl text-[10px] font-black border border-rose-200" title={`تم رصد ${count} محاولة مغادرة شاشة الاختبار — اشتباه بمحاولة غش`}>
-      <ShieldOff className="w-3 h-3" />
-      <span>اشتباه غش ({count})</span>
+    <div
+      className={cn(
+        'flex items-center gap-2 rounded-xl px-3 py-2 text-[11px] font-black border',
+        info.severe ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-amber-50 text-amber-700 border-amber-200',
+      )}
+    >
+      {info.severe ? <ShieldOff className="w-3.5 h-3.5 shrink-0" /> : <ShieldAlert className="w-3.5 h-3.5 shrink-0" />}
+      <span className="leading-snug">{info.text}</span>
     </div>
   );
 }
@@ -119,8 +137,8 @@ function StudentResultCard({ attempt, rank, granted }: { attempt: ExamAttempt; r
         </div>
       </div>
 
-      {/* Integrity Badge */}
-      <IntegrityBadge count={tabCount} />
+      {/* Integrity Badge — سبب الغش/المخالفة بوضوح */}
+      <IntegrityBadge attempt={attempt} />
     </div>
   );
 }

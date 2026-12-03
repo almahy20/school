@@ -4,7 +4,10 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.content.Context;
+import android.media.AudioManager;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.telephony.PhoneStateListener;
 import android.telephony.TelephonyCallback;
@@ -45,6 +48,11 @@ public class ExamGuardPlugin extends Plugin {
     @SuppressWarnings("deprecation")
     private PhoneStateListener legacyPhoneListener;
 
+    // كشف صوت/مكالمات تطبيقات أخرى (VoIP مثل واتساب/تيليجرام، والوسائط) دون أي صلاحية
+    private final Handler audioPollHandler = new Handler(Looper.getMainLooper());
+    private Runnable audioPollRunnable;
+    private volatile boolean isExternalAudioActive = false;
+
     @Override
     public void load() {
         super.load();
@@ -54,6 +62,7 @@ public class ExamGuardPlugin extends Plugin {
     @Override
     protected void handleOnDestroy() {
         unregisterCallListener();
+        stopAudioMonitoring();
         isExamActive = false;
         super.handleOnDestroy();
     }
@@ -68,7 +77,9 @@ public class ExamGuardPlugin extends Plugin {
 
         isExamActive = true;
         wasPinned = false;
+        isExternalAudioActive = false;
         suppressPromptUntilMs = System.currentTimeMillis() + 5000L;
+        startAudioMonitoring();
 
         activity.runOnUiThread(() -> {
             activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
@@ -107,7 +118,9 @@ public class ExamGuardPlugin extends Plugin {
         isExamActive = false;
         wasPinned = false;
         isCallActive = false;
+        isExternalAudioActive = false;
         unregisterCallListener();
+        stopAudioMonitoring();
 
         Activity activity = getActivity();
         if (activity != null) {
@@ -134,9 +147,116 @@ public class ExamGuardPlugin extends Plugin {
         JSObject ret = new JSObject();
         ret.put("isExamActive", isExamActive);
         ret.put("isCallActive", isCallActive);
+        ret.put("isExternalAudioActive", isExternalAudioActive);
         ret.put("isPinned", activity != null && isInLockTaskMode(activity));
         ret.put("phonePermissionGranted", getPermissionState("phone") == PermissionState.GRANTED);
         call.resolve(ret);
+    }
+
+    /**
+     * فحص البيئة قبل بدء الاختبار: يكتشف المكالمات (هاتف وVoIP) والوسائط الجارية من تطبيق آخر.
+     * يعتمد على AudioManager فقط — بلا أي صلاحية.
+     */
+    @PluginMethod
+    public void checkEnvironment(PluginCall call) {
+        JSObject ret = new JSObject();
+        int mode = AudioManager.MODE_NORMAL;
+        boolean musicActive = false;
+        try {
+            Activity activity = getActivity();
+            AudioManager am = activity != null
+                ? (AudioManager) activity.getSystemService(Context.AUDIO_SERVICE)
+                : null;
+            if (am != null) {
+                mode = am.getMode();
+                musicActive = am.isMusicActive();
+            }
+        } catch (Exception ignored) {
+            // Service unavailable
+        }
+        boolean callActive = mode == AudioManager.MODE_RINGTONE
+            || mode == AudioManager.MODE_IN_CALL
+            || mode == AudioManager.MODE_IN_COMMUNICATION;
+        ret.put("callActive", callActive);
+        ret.put("musicActive", musicActive);
+        ret.put("audioMode", mode);
+        ret.put("externalAudioActive", callActive || musicActive);
+        call.resolve(ret);
+    }
+
+    // ─── كشف الصوت/المكالمات من تطبيقات أخرى ─────────────────────────────────
+
+    private void startAudioMonitoring() {
+        if (audioPollRunnable != null) return;
+        audioPollRunnable = new Runnable() {
+            @Override
+            public void run() {
+                evaluateAudioEnvironment();
+                audioPollHandler.postDelayed(this, 1500L);
+            }
+        };
+        audioPollHandler.post(audioPollRunnable);
+    }
+
+    private void stopAudioMonitoring() {
+        if (audioPollRunnable != null) {
+            audioPollHandler.removeCallbacks(audioPollRunnable);
+            audioPollRunnable = null;
+        }
+    }
+
+    private void evaluateAudioEnvironment() {
+        boolean active = computeExternalAudioActive();
+        if (active != isExternalAudioActive) {
+            isExternalAudioActive = active;
+            if (isExamActive) {
+                JSObject data = new JSObject();
+                data.put("active", active);
+                notifyListeners("externalAudioDetected", data);
+            }
+        }
+    }
+
+    private boolean computeExternalAudioActive() {
+        try {
+            Activity activity = getActivity();
+            if (activity == null) return false;
+            AudioManager am = (AudioManager) activity.getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return false;
+            int mode = am.getMode();
+            if (mode == AudioManager.MODE_RINGTONE
+                || mode == AudioManager.MODE_IN_CALL
+                || mode == AudioManager.MODE_IN_COMMUNICATION) {
+                return true;
+            }
+            return am.isMusicActive();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * يعود true إذا كان وضع الصوت الحالي يدلّ على مكالمة (هاتف أو VoIP مثل واتساب/تيليجرام).
+     * يُستخدم لتجاهل أحداث الخروج أثناء المكالمة — فالمكالمة ليست مخالفة نزاهة.
+     */
+    private boolean isCallAudioMode() {
+        try {
+            Activity activity = getActivity();
+            if (activity == null) return false;
+            AudioManager am = (AudioManager) activity.getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return false;
+            int mode = am.getMode();
+            return mode == AudioManager.MODE_RINGTONE
+                || mode == AudioManager.MODE_IN_CALL
+                || mode == AudioManager.MODE_IN_COMMUNICATION;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** هل توجد مكالمة نشطة؟ (هاتف عبر Telephony أو VoIP عبر وضع الصوت) */
+    private boolean isCallLikeActive() {
+        return isCallActive || isCallAudioMode();
     }
 
     private void resolveLockStatus(PluginCall call, boolean phonePermissionGranted) {
@@ -259,7 +379,8 @@ public class ExamGuardPlugin extends Plugin {
 
         if (System.currentTimeMillis() < instance.suppressPromptUntilMs) return;
         if (!instance.isScreenInteractive(activity)) return;
-        if (instance.isCallActive) return;
+        // تجاهل الخروج أثناء أي مكالمة (هاتف أو VoIP) — فالمكالمة إيقاف مؤقت وليست مخالفة
+        if (instance.isCallLikeActive()) return;
 
         instance.emitExitDetected("user_leave");
     }
@@ -273,7 +394,7 @@ public class ExamGuardPlugin extends Plugin {
 
         if (instance.isInLockTaskMode(activity)) {
             instance.wasPinned = true;
-        } else if (instance.wasPinned && !instance.isCallActive && System.currentTimeMillis() >= instance.suppressPromptUntilMs) {
+        } else if (instance.wasPinned && !instance.isCallLikeActive() && System.currentTimeMillis() >= instance.suppressPromptUntilMs) {
             instance.wasPinned = false;
             instance.emitExitDetected("unpinned");
         }
@@ -297,7 +418,7 @@ public class ExamGuardPlugin extends Plugin {
         if (!hasFocus
             && System.currentTimeMillis() >= instance.suppressPromptUntilMs
             && instance.isScreenInteractive(activity)
-            && !instance.isCallActive) {
+            && !instance.isCallLikeActive()) {
             JSObject data = new JSObject();
             data.put("isPinned", instance.isInLockTaskMode(activity));
             instance.notifyListeners("windowFocusLost", data);
