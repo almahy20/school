@@ -40,6 +40,16 @@ const wasRecentlySynced = (userId: string, endpoint: string): boolean => {
   );
 };
 
+const SYNC_CHECK_COOLDOWN_MS = 5 * 60 * 1000; // Re-verify DB row at most every 5 min on focus
+
+const clearSyncedEndpoint = () => {
+  try {
+    localStorage.removeItem(PUSH_SYNC_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+};
+
 const markSubscriptionSynced = (userId: string, endpoint: string) => {
   try {
     localStorage.setItem(PUSH_SYNC_STORAGE_KEY, JSON.stringify({ endpoint, userId, syncedAt: Date.now() }));
@@ -79,6 +89,7 @@ export function PushNotificationProvider({ children }: { children: ReactNode }) 
   // Guard refs to prevent duplicate subscriptions while offline/CORS-failing
   const dbFailCountRef = useRef(0);
   const lastDbFailTimeRef = useRef(0);
+  const lastDbVerifyTimeRef = useRef(0);
   const DB_FAIL_COOLDOWN_MS = 60_000;
   const DB_MAX_FAILS_BEFORE_COOLDOWN = 3;
 
@@ -137,14 +148,15 @@ export function PushNotificationProvider({ children }: { children: ReactNode }) 
 
   const saveSubscriptionToDb = useCallback(async (
     userId: string,
-    subscription: PushSubscription
+    subscription: PushSubscription,
+    force = false
   ): Promise<boolean> => {
     if (shouldSkipDbCalls()) {
       logger.debug('[Push] Skipping saveSubscriptionToDb — DB cooldown active or offline.');
       return false;
     }
 
-    if (wasRecentlySynced(userId, subscription.endpoint)) {
+    if (!force && wasRecentlySynced(userId, subscription.endpoint)) {
       logger.debug('[Push] Skipping DB sync — this endpoint was synced successfully within the last hour.');
       return true;
     }
@@ -166,7 +178,6 @@ export function PushNotificationProvider({ children }: { children: ReactNode }) 
 
       if (error) {
         logger.warn('[Push] DB upsert failed:', error);
-        // FALLBACK — but NOT if this is a network/CORS error (we'll just make more spam)
         if (isNetworkLikeError(error)) {
           recordDbFail();
           return false;
@@ -181,22 +192,33 @@ export function PushNotificationProvider({ children }: { children: ReactNode }) 
 
           const { error: insErr } = await supabase
             .from('push_subscriptions')
-            .insert({ user_id: userId, subscription: subJson, endpoint: subscription.endpoint });
+            .insert({
+              user_id: userId,
+              school_id: user?.schoolId || null,
+              platform: 'web',
+              subscription: subJson,
+              endpoint: subscription.endpoint,
+            });
 
           if (insErr) {
             logger.error('[Push] DB fallback insert error:', insErr);
+            clearSyncedEndpoint();
             return false;
           }
           recordDbSuccess();
           markSubscriptionSynced(userId, subscription.endpoint);
+          lastDbVerifyTimeRef.current = Date.now();
+          return true;
         } catch (fallbackErr) {
           if (isNetworkLikeError(fallbackErr)) recordDbFail();
           logger.error('[Push] DB fallback chain error:', fallbackErr);
+          clearSyncedEndpoint();
           return false;
         }
       } else {
         recordDbSuccess();
         markSubscriptionSynced(userId, subscription.endpoint);
+        lastDbVerifyTimeRef.current = Date.now();
       }
       return true;
     } catch (e) {
@@ -245,6 +267,55 @@ export function PushNotificationProvider({ children }: { children: ReactNode }) 
   }, [user?.schoolId]);
 
   const isNativeAndroid = Capacitor.isNativePlatform() && Capacitor.getPlatform() === 'android';
+
+  const verifyAndSyncEndpointInDb = useCallback(async (
+    userId: string,
+    subscription: PushSubscription
+  ): Promise<boolean> => {
+    if (shouldSkipDbCalls()) return wasRecentlySynced(userId, subscription.endpoint);
+
+    const now = Date.now();
+    // Always verify on first check per mount (lastDbVerifyTimeRef === 0); throttle repeat foreground checks
+    if (
+      lastDbVerifyTimeRef.current > 0 &&
+      now - lastDbVerifyTimeRef.current < SYNC_CHECK_COOLDOWN_MS &&
+      wasRecentlySynced(userId, subscription.endpoint)
+    ) {
+      return true;
+    }
+
+    try {
+      const { data: existingRow, error } = await supabase
+        .from('push_subscriptions')
+        .select('id')
+        .eq('user_id', userId)
+        .eq('endpoint', subscription.endpoint)
+        .limit(1)
+        .maybeSingle();
+
+      if (error) {
+        if (isNetworkLikeError(error)) recordDbFail();
+        logger.warn('[Push] DB verification query failed:', error);
+        return false;
+      }
+
+      if (existingRow?.id) {
+        recordDbSuccess();
+        markSubscriptionSynced(userId, subscription.endpoint);
+        lastDbVerifyTimeRef.current = now;
+        return true;
+      }
+
+      // Row is missing in DB even if localStorage claimed synced — force re-register!
+      logger.warn('[Push] Subscription missing in DB — auto re-syncing now');
+      clearSyncedEndpoint();
+      return await saveSubscriptionToDb(userId, subscription, true);
+    } catch (err) {
+      if (isNetworkLikeError(err)) recordDbFail();
+      logger.warn('[Push] verifyAndSyncEndpointInDb error:', err);
+      return false;
+    }
+  }, [saveSubscriptionToDb]);
 
   const checkSubscription = useCallback(async () => {
     if (!user?.id) return;
@@ -363,17 +434,17 @@ export function PushNotificationProvider({ children }: { children: ReactNode }) 
         }
       }
 
-      if (user?.id && !shouldSkipDbCalls() && !wasRecentlySynced(user.id, subscription.endpoint)) {
-        saveSubscriptionToDb(user.id, subscription).catch(() => {});
-      } else if (user?.id && wasRecentlySynced(user.id, subscription.endpoint)) {
-        logger.debug('[Push] Existing subscription is already synced recently — skipping redundant upsert.');
+      // Verify the subscription actually exists in Supabase (not just in localStorage!)
+      if (user?.id) {
+        const verified = await verifyAndSyncEndpointInDb(user.id, subscription);
+        setIsSubscribed(verified);
+      } else {
+        setIsSubscribed(false);
       }
-
-      setIsSubscribed(true);
     } catch (error) {
       logger.error('[Push] Error in checkSubscription:', error);
     }
-  }, [user?.id, isNativeAndroid, saveFcmTokenToDb, VAPID_PUBLIC_KEY, urlBase64ToUint8Array, saveSubscriptionToDb]);
+  }, [user?.id, isNativeAndroid, saveFcmTokenToDb, VAPID_PUBLIC_KEY, urlBase64ToUint8Array, saveSubscriptionToDb, verifyAndSyncEndpointInDb]);
 
   useEffect(() => {
     if (isNativeAndroid) {
@@ -469,8 +540,17 @@ export function PushNotificationProvider({ children }: { children: ReactNode }) 
     };
     setupPermissions();
 
+    const handleForeground = () => {
+      if (document.visibilityState === 'visible' && user?.id) {
+        setPermission(Notification.permission);
+        checkSubscription();
+      }
+    };
+    document.addEventListener('visibilitychange', handleForeground);
+
     // Cleanup that actually runs!
     return () => {
+      document.removeEventListener('visibilitychange', handleForeground);
       if ('serviceWorker' in navigator) {
         navigator.serviceWorker.removeEventListener('message', handleSwMessage);
       }
@@ -632,7 +712,7 @@ export function PushNotificationProvider({ children }: { children: ReactNode }) 
         );
 
         logger.log('Saving subscription to Supabase for user:', user.id);
-        const saved = await saveSubscriptionToDb(user.id, subscription);
+        const saved = await saveSubscriptionToDb(user.id, subscription, true);
         if (!saved) throw new Error('فشل حفظ بيانات الاشتراك في قاعدة البيانات.');
 
         setIsSubscribed(true);

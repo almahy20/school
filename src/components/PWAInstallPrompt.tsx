@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Download, Smartphone, CheckCircle2 } from 'lucide-react';
+import { Download, Smartphone, CheckCircle2, Share, PlusSquare } from 'lucide-react';
 import { usePWAInstall } from '@/hooks/usePWAInstall';
 import { logger } from '@/utils/logger';
 
@@ -8,16 +8,15 @@ const SNOOZED_KEY = 'pwa_install_snoozed_until';
 const DISMISS_COUNT_KEY = 'pwa_install_dismiss_count';
 
 const HOUR = 60 * 60 * 1000;
-const DAY = 24 * HOUR;
 
 function getSnoozeDuration(dismissCount: number): number {
-  if (dismissCount <= 1) return 8 * HOUR;
-  if (dismissCount === 2) return 24 * HOUR;
-  return 3 * DAY;
+  if (dismissCount <= 1) return 4 * HOUR;
+  if (dismissCount === 2) return 12 * HOUR;
+  return 24 * HOUR;
 }
 
 export default function PWAInstallPrompt() {
-  const { canInstall, isStandalone, promptInstall } = usePWAInstall();
+  const { canInstall, isStandalone, isIOS, promptInstall } = usePWAInstall();
   const [isVisible, setIsVisible] = useState(false);
   const [isInstalling, setIsInstalling] = useState(false);
 
@@ -28,8 +27,15 @@ export default function PWAInstallPrompt() {
 
   const checkAndShow = useCallback(() => {
     if (typeof window === 'undefined') return;
-    if (isStandalone) return;
-    if (localStorage.getItem(INSTALLED_KEY) === '1') return;
+    if (isStandalone) {
+      localStorage.setItem(INSTALLED_KEY, '1');
+      setIsVisible(false);
+      return;
+    }
+    if (localStorage.getItem(INSTALLED_KEY) === '1' && !hasPromptGlobal() && !canInstall) {
+      // If user uninstalled later and browser offers install again, don't stay stuck hidden
+      return;
+    }
 
     const snoozedUntil = Number(localStorage.getItem(SNOOZED_KEY) ?? 0);
     if (snoozedUntil && Date.now() < snoozedUntil) return;
@@ -37,10 +43,14 @@ export default function PWAInstallPrompt() {
     const hasPrompt = hasPromptGlobal() || canInstall;
 
     if (hasPrompt) {
-      logger.log('[PWAInstallPrompt] Deferred prompt available — showing real install dialog');
+      logger.log('[PWAInstallPrompt] Native install prompt ready — showing direct install dialog');
+      setIsVisible(true);
+    } else if (isIOS) {
+      // Safari never fires beforeinstallprompt; show prompt on iOS browser visits
+      logger.log('[PWAInstallPrompt] iOS non-standalone — showing Add to Home Screen prompt');
       setIsVisible(true);
     }
-  }, [isStandalone, canInstall, hasPromptGlobal]);
+  }, [isStandalone, canInstall, isIOS, hasPromptGlobal]);
 
   useEffect(() => {
     checkAndShow();
@@ -54,11 +64,11 @@ export default function PWAInstallPrompt() {
       logger.log('[PWAInstallPrompt] Window focus — rechecking prompt');
       checkAndShow();
     };
-    window.addEventListener('focus', onFocus);
-    document.addEventListener('visibilitychange', () => {
+    const onVisibility = () => {
       if (document.visibilityState === 'visible') onFocus();
-    });
-
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibility);
     window.addEventListener('pwa:prompt-ready', onFocus);
     window.addEventListener('pwa:sw-ready', onFocus);
     window.addEventListener('pwa:install-ready', onFocus);
@@ -69,6 +79,7 @@ export default function PWAInstallPrompt() {
       clearTimeout(t3);
       clearTimeout(t4);
       window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibility);
       window.removeEventListener('pwa:prompt-ready', onFocus);
       window.removeEventListener('pwa:sw-ready', onFocus);
       window.removeEventListener('pwa:install-ready', onFocus);
@@ -140,32 +151,58 @@ export default function PWAInstallPrompt() {
               ))}
             </div>
 
+            {isIOS && !canInstall ? (
+              <div className="space-y-3 rounded-2xl bg-slate-50 dark:bg-slate-800/70 p-4 text-sm text-slate-700 dark:text-slate-200 font-medium">
+                <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                  نظام iOS يشترط التثبيت من قائمة Safari:
+                </p>
+                <div className="flex items-center gap-2.5">
+                  <Share className="w-4 h-4 text-indigo-600 shrink-0" />
+                  <span>اضغط زر <strong>المشاركة</strong> أسفل Safari</span>
+                </div>
+                <div className="flex items-center gap-2.5">
+                  <PlusSquare className="w-4 h-4 text-indigo-600 shrink-0" />
+                  <span>اختر <strong>إضافة إلى الشاشة الرئيسية</strong> ثم <strong>إضافة</strong></span>
+                </div>
+              </div>
+            ) : null}
+
             <div className="flex gap-3 mt-6">
               <button
                 type="button"
                 onClick={handleDismiss}
                 className="flex-1 h-14 rounded-2xl border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 font-bold text-sm hover:bg-slate-50 dark:hover:bg-slate-800 transition-all cursor-pointer"
               >
-                ليس الآن
+                {isIOS && !canInstall ? 'لاحقاً' : 'ليس الآن'}
               </button>
-              <button
-                type="button"
-                onClick={handleInstall}
-                disabled={isInstalling}
-                className="flex-1 h-14 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white font-bold text-base shadow-xl shadow-indigo-600/30 transition-all active:scale-[0.98] disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
-              >
-                {isInstalling ? (
-                  <>
-                    <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                    <span>جاري التثبيت...</span>
-                  </>
-                ) : (
-                  <>
-                    <Download className="w-5 h-5" />
-                    <span>تثبيت</span>
-                  </>
-                )}
-              </button>
+              {isIOS && !canInstall ? (
+                <button
+                  type="button"
+                  onClick={handleDismiss}
+                  className="flex-1 h-14 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white font-bold text-base shadow-xl shadow-indigo-600/30 transition-all active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <span>فهمت</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleInstall}
+                  disabled={isInstalling}
+                  className="flex-1 h-14 rounded-2xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white font-bold text-base shadow-xl shadow-indigo-600/30 transition-all active:scale-[0.98] disabled:opacity-60 disabled:cursor-not-allowed flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  {isInstalling ? (
+                    <>
+                      <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                      <span>جاري التثبيت...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Download className="w-5 h-5" />
+                      <span>تثبيت الآن</span>
+                    </>
+                  )}
+                </button>
+              )}
             </div>
           </div>
         </div>

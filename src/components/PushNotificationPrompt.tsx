@@ -7,54 +7,67 @@ import { useAuth } from '@/contexts/AuthContext';
 import { IOSPwaGuideModal } from '@/components/IOSPwaGuideModal';
 import { AndroidBatteryGuideSheet } from '@/components/AndroidBatteryGuideSheet';
 
+const SNOOZE_KEY = 'push_prompt_snoozed_until_v1';
+const LEGACY_DISMISS_KEY = 'push_prompt_dismissed_v1';
+const SNOOZE_DURATION_MS = 24 * 60 * 60 * 1000; // Re-remind unregistered users after 24h
+
 export default function PushNotificationPrompt() {
   const { user } = useAuth();
   const { permission, isSubscribed, subscribeToNotifications, showIOSGuide, setShowIOSGuide, showBatteryGuide, dismissBatteryGuide } = usePushNotifications();
   const [isVisible, setIsVisible] = useState(false);
-  const [isDismissed, setIsDismissed] = useState(false);
+  const [isSnoozed, setIsSnoozed] = useState(false);
 
   useEffect(() => {
-    // Only show if:
-    // 1. User is logged in
-    // 2. Notifications are not granted
-    // 3. Not already subscribed
-    // 4. Not dismissed in this session
-    // 5. Browser supports notifications
+    // Clear legacy permanent dismiss so previously dismissed users get reminded cleanly
+    try {
+      localStorage.removeItem(LEGACY_DISMISS_KEY);
+      const snoozedUntil = Number(localStorage.getItem(SNOOZE_KEY) || 0);
+      if (snoozedUntil && Date.now() < snoozedUntil) {
+        setIsSnoozed(true);
+      } else {
+        setIsSnoozed(false);
+      }
+    } catch {
+      setIsSnoozed(false);
+    }
+  }, [user?.id]);
+
+  useEffect(() => {
+    // Show prompt on every open for ANY logged-in user whose device is NOT verified as subscribed in DB
+    // (covers both permission === 'default' and permission === 'granted' with a missing/lost DB subscription).
     if (
-      user && 
-      permission === 'default' && 
-      !isSubscribed && 
-      !isDismissed && 
+      user &&
+      !isSubscribed &&
+      permission !== 'denied' &&
+      !isSnoozed &&
+      typeof window !== 'undefined' &&
       'Notification' in window
     ) {
-      // Wait 3 seconds before showing to not overwhelm the user
       const timer = setTimeout(() => {
         setIsVisible(true);
-      }, 3000);
+      }, 2000);
       return () => clearTimeout(timer);
     }
-  }, [user, permission, isSubscribed, isDismissed]);
+    setIsVisible(false);
+  }, [user, permission, isSubscribed, isSnoozed]);
 
   const handleSubscribe = async () => {
     const success = await subscribeToNotifications();
     if (success) {
+      try { localStorage.removeItem(SNOOZE_KEY); } catch { /* ignore */ }
       setIsVisible(false);
     }
   };
 
   const handleDismiss = () => {
     setIsVisible(false);
-    setIsDismissed(true);
-    // Save to localStorage so dismissal persists across sessions
-    localStorage.setItem('push_prompt_dismissed_v1', 'true');
-  };
-
-  // Check localStorage on mount
-  useEffect(() => {
-    if (localStorage.getItem('push_prompt_dismissed_v1') === 'true') {
-      setIsDismissed(true);
+    setIsSnoozed(true);
+    try {
+      localStorage.setItem(SNOOZE_KEY, String(Date.now() + SNOOZE_DURATION_MS));
+    } catch {
+      // ignore storage errors
     }
-  }, []);
+  };
 
   if (!isVisible) return null;
 

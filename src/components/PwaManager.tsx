@@ -143,59 +143,13 @@ export default function PwaManager() {
     const cacheBustUnifiedIcon = toValidIconUrl(unifiedLogoUrl);
     const cacheBustManifest = toValidIconUrl(manifestIconUrl || cacheBustUnifiedIcon);
 
-    // @ts-expect-error - Deep type instantiation
-    const manifest: Record<string, unknown> = {
-      name: name,
-      short_name: shortName,
-      description: `نظام إدارة ${name} الذكي`,
-      start_url: window.location.origin + (slug ? `/?school=${slug}` : "/"),
-      display: "standalone",
-      background_color: "#0a0f1e",
-      theme_color: themeColor,
-    };
-
-    // فقط نضيف icons لو عندنا لوجو المدرسة — مش بنستخدم static files
-    if (cacheBustManifest) {
-      // نحدد نوع الصورة بشكل صحيح — Supabase بترجع JPEG/WebP مش PNG
-      const iconMimeType = rawLogoUrl.toLowerCase().includes('.png') ? 'image/png' : 'image/jpeg';
-      (manifest as any).icons = [
-        {
-          src: cacheBustManifest,
-          sizes: "any",
-          type: iconMimeType,
-          purpose: "any maskable"
-        },
-        {
-          src: cacheBustUnifiedIcon || cacheBustManifest,
-          sizes: "any",
-          type: iconMimeType,
-          purpose: "any"
-        }
-      ];
-    } else {
-      // fallback to static badge icon
-      (manifest as any).icons = [
-        {
-          src: "/icons/badge-72.png",
-          sizes: "72x72",
-          type: "image/png",
-          purpose: "any maskable"
-        }
-      ];
-    }
-
-    const stringManifest = JSON.stringify(manifest);
-    const blob = new Blob([stringManifest], { type: 'application/json' });
-    const manifestURL = URL.createObjectURL(blob);
-
-    // 3. Update DOM
-    const link = document.querySelector('link[rel="manifest"]') as HTMLLinkElement;
-    if (link) {
-      // ✅ Optimization: Revoke old URL to prevent memory leaks
-      if (link.href.startsWith('blob:')) {
-        URL.revokeObjectURL(link.href);
-      }
-      link.href = manifestURL;
+    // Keep the static HTTPS /manifest.json intact!
+    // Replacing <link rel="manifest"> with a blob: URL and `sizes: "any"` / JPEG icons
+    // breaks Chrome's PWA installability check and suppresses `beforeinstallprompt`.
+    const manifestLink = document.querySelector('link[rel="manifest"]') as HTMLLinkElement | null;
+    if (manifestLink && manifestLink.href.startsWith('blob:')) {
+      URL.revokeObjectURL(manifestLink.href);
+      manifestLink.href = '/manifest.json';
     }
 
     // 4. Update Favicon & Theme Color (Title is handled by useBranding)
