@@ -30,6 +30,7 @@ export function getNotificationCategory(
       return 'messages';
     case 'new_grade':
     case 'new_exam':
+    case 'exam_completed':
       return 'grades';
     case 'attendance_alert':
       return 'attendance';
@@ -67,6 +68,11 @@ export function resolveNotificationRoute(
   }
   if (type === 'new_exam') {
     return userRole === 'parent' ? '/exams' : '/classes';
+  }
+  if (type === 'exam_completed') {
+    const classId = notification?.metadata?.class_id;
+    if (classId) return `/classes/${classId}`;
+    return studentId ? `/students/${studentId}` : '/classes';
   }
   if (type === 'new_grade') {
     if (userRole === 'parent') return studentId ? `/parent/child/${studentId}` : '/';

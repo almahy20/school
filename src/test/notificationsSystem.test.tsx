@@ -77,11 +77,13 @@ describe('Upgraded Notifications System & Center', () => {
   it('categorizes and resolves target routes accurately by role and type', () => {
     expect(getNotificationCategory('conversation_admin_reply')).toBe('messages');
     expect(getNotificationCategory('new_grade')).toBe('grades');
+    expect(getNotificationCategory('exam_completed')).toBe('grades');
     expect(getNotificationCategory('attendance_alert')).toBe('attendance');
     expect(getNotificationCategory('fee_payment')).toBe('fees');
 
     expect(resolveNotificationRoute({ type: 'conversation_new_message', metadata: { conversation_id: 'c7' } }, 'admin')).toBe('/manage-conversations/c7');
     expect(resolveNotificationRoute({ type: 'new_grade', metadata: { student_id: 'st-1' } }, 'parent')).toBe('/parent/child/st-1');
+    expect(resolveNotificationRoute({ type: 'exam_completed', metadata: { class_id: 'cls-5', student_id: 'st-1' } }, 'admin')).toBe('/classes/cls-5');
     expect(resolveNotificationRoute({ type: 'new_fee', metadata: {} }, 'admin')).toBe('/fees');
   });
 

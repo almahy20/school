@@ -37,6 +37,7 @@ function getPrefCategory(type?: string | null): "messages" | "grades" | "attenda
       return "attendance";
     case "new_grade":
     case "new_exam":
+    case "exam_completed":
       return "grades";
     case "new_fee":
     case "fee_payment":
@@ -430,7 +431,9 @@ serve(async (req) => {
 
   // ✅ استخرج الـ URL الصحيح حسب النوع
   const targetUrl = url
-    ?? (type === "new_exam" ? "/exams" : (isMessage ? "/conversations" : "/notifications"));
+    ?? (type === "new_exam"
+      ? "/exams"
+      : (type === "exam_completed" ? "/classes" : (isMessage ? "/conversations" : "/notifications")));
 
   // Fix #1 — Pick TTL / urgency: Maximize TTL (28 days) and force High Urgency to wake sleeping devices
   const effectiveUrgent = true;

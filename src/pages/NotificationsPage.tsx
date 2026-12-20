@@ -175,6 +175,7 @@ export default function NotificationsPage() {
         return { icon: CreditCard, color: 'text-amber-600', bg: 'bg-amber-50' };
       case 'new_grade':
       case 'new_exam':
+      case 'exam_completed':
         return { icon: GraduationCap, color: 'text-indigo-600', bg: 'bg-indigo-50' };
       case 'attendance_alert':
         return { icon: AlertCircle, color: 'text-rose-600', bg: 'bg-rose-50' };
