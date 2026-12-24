@@ -109,31 +109,33 @@ export async function fetchAllParents(schoolId?: string | null): Promise<Parent[
     }
   });
 
-  const data = (profilesRaw as any[]).map((profile) => {
-    const roleRecord = userRolesMap.get(profile.id);
-    const parentLinks = linksByParent.get(profile.id) || [];
-    const linkedStudents = parentLinks.map((l: any) => l.students).filter(Boolean);
+  const data = (profilesRaw as any[])
+    .filter((profile) => userRolesMap.has(profile.id))
+    .map((profile) => {
+      const roleRecord = userRolesMap.get(profile.id);
+      const parentLinks = linksByParent.get(profile.id) || [];
+      const linkedStudents = parentLinks.map((l: any) => l.students).filter(Boolean);
 
-    const profileDigits = profile.phone ? profile.phone.replace(/\D/g, '') : '';
-    const lookupKey = profileDigits.length >= 10 ? profileDigits.slice(-10) : profileDigits;
-    const phoneStudents = lookupKey ? (studentsByPhoneMap.get(lookupKey) || []) : [];
+      const profileDigits = profile.phone ? profile.phone.replace(/\D/g, '') : '';
+      const lookupKey = profileDigits.length >= 10 ? profileDigits.slice(-10) : profileDigits;
+      const phoneStudents = lookupKey ? (studentsByPhoneMap.get(lookupKey) || []) : [];
 
-    // Combine & deduplicate
-    const studentMap = new Map<string, any>();
-    linkedStudents.forEach((s: any) => studentMap.set(s.id, s));
-    phoneStudents.forEach((s: any) => studentMap.set(s.id, s));
+      // Combine & deduplicate
+      const studentMap = new Map<string, any>();
+      linkedStudents.forEach((s: any) => studentMap.set(s.id, s));
+      phoneStudents.forEach((s: any) => studentMap.set(s.id, s));
 
-    return {
-      ...profile,
-      approval_status: roleRecord?.approval_status || 'approved',
-      user_role_id: roleRecord?.id,
-      children: Array.from(studentMap.values()).map((s: any) => ({
-        id: s.id,
-        name: s.name,
-        class_name: classMap.get(s.class_id) || 'بدون فصل',
-      })),
-    };
-  }) as Parent[];
+      return {
+        ...profile,
+        approval_status: roleRecord?.approval_status || 'approved',
+        user_role_id: roleRecord?.id,
+        children: Array.from(studentMap.values()).map((s: any) => ({
+          id: s.id,
+          name: s.name,
+          class_name: classMap.get(s.class_id) || 'بدون فصل',
+        })),
+      };
+    }) as Parent[];
 
   // Auto-heal missing links in background
   try {
@@ -161,14 +163,14 @@ export async function fetchAllParents(schoolId?: string | null): Promise<Parent[
 }
 
 // ─── useAllParents Hook (Parallelized cached fetch for the school) ──────────
-export function useAllParents() {
+export function useAllParents(options?: { enabled?: boolean }) {
   const { user, session } = useAuth();
   const schoolId = user?.schoolId;
 
   return useQuery({
     queryKey: ['parents', 'all', schoolId],
     queryFn: () => fetchAllParents(schoolId),
-    enabled: !!(session && schoolId),
+    enabled: !!(session && schoolId) && (options?.enabled ?? true),
     placeholderData: keepPreviousData,
     staleTime: 3 * 60 * 1000,
     refetchOnWindowFocus: false,
@@ -308,8 +310,12 @@ export function useParent(id: string | undefined | null) {
       return undefined;
     },
     initialDataUpdatedAt: () => {
-      const match = queryClient.getQueryState(['parents', 'all'])?.dataUpdatedAt;
-      return match || 0;
+      const queries = queryClient.getQueryCache().findAll({ queryKey: ['parents', 'all'] });
+      let latest = 0;
+      for (const q of queries) {
+        if (q.state.dataUpdatedAt > latest) latest = q.state.dataUpdatedAt;
+      }
+      return latest;
     },
     enabled: !!id,
     placeholderData: keepPreviousData,
@@ -332,12 +338,14 @@ export function useParentChildrenBasic(
    * undefined = لم تُحمَّل بيانات ولي الأمر بعد ⇒ لا نُشغّل الاستعلام انتظاراً لها.
    */
   parentPhone?: string | null,
+  options?: { includeCurriculum?: boolean },
 ) {
   const { user, session } = useAuth();
   const queryClient = useQueryClient();
+  const includeCurriculum = options?.includeCurriculum ?? true;
 
   return useQuery({
-    queryKey: ['parent-children-basic', parentId, user?.schoolId],
+    queryKey: ['parent-children-basic', parentId, user?.schoolId, includeCurriculum ? 'full' : 'lite'],
     queryFn: async () => {
       if (!parentId || !user?.schoolId) return [];
 
@@ -406,13 +414,13 @@ export function useParentChildrenBasic(
         ? (await supabase.from('classes').select('id, name, curriculum_id').in('id', classIds)).data || []
         : [];
 
-      const curriculumIds = Array.from(
-        new Set(classes.map((c: any) => c.curriculum_id).filter(Boolean)),
-      );
+      const curriculumIds = includeCurriculum
+        ? Array.from(new Set(classes.map((c: any) => c.curriculum_id).filter(Boolean)))
+        : [];
 
       let curriculums: any[] = [];
       let subjects: any[] = [];
-      if (curriculumIds.length > 0) {
+      if (includeCurriculum && curriculumIds.length > 0) {
         const [currRes, subjRes] = await Promise.all([
           supabase.from('curriculums').select('id, name').in('id', curriculumIds),
           supabase.from('curriculum_subjects').select('id, curriculum_id, subject_name').in('curriculum_id', curriculumIds),
@@ -459,7 +467,15 @@ export function useParentChildrenBasic(
       }
       return undefined;
     },
-    initialDataUpdatedAt: 0,
+    initialDataUpdatedAt: () => {
+      if (includeCurriculum) return 0;
+      const queries = queryClient.getQueryCache().findAll({ queryKey: ['parents', 'all'] });
+      let latest = 0;
+      for (const q of queries) {
+        if (q.state.dataUpdatedAt > latest) latest = q.state.dataUpdatedAt;
+      }
+      return latest;
+    },
     enabled: !!session && !!(parentId && user?.schoolId) && parentPhone !== undefined,
     staleTime: 60 * 1000,
     refetchOnWindowFocus: false,

@@ -474,6 +474,8 @@ export function useUpdateStudent() {
       queryClient.invalidateQueries({ queryKey: ['card-matrix-attendance'] });
       queryClient.invalidateQueries({ queryKey: ['admin-stats'] });
       queryClient.invalidateQueries({ queryKey: ['teacher-stats'] });
+      queryClient.invalidateQueries({ queryKey: ['parents'] });
+      queryClient.invalidateQueries({ queryKey: ['student-parent', variables.id] });
       queryClient.invalidateQueries({ queryKey: ['parent-children-basic'] });
       
       toast.success('تم تحديث بيانات الطالب بنجاح');
